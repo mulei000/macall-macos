@@ -181,8 +181,8 @@ struct TrackpadMouseSettingsView: View {
         IadenteSettingToggle(
             IadenteL10n.t("平滑滚动", "Smooth scrolling"),
             subtitle: IadenteL10n.t(
-                "MOS 同款平滑引擎（方向感知累积 + 指数缓动 + 曲线滤波，CVDisplayLink 帧同步）。下方可微调步长 / 速度 / 时长。",
-                "The MOS smoothing engine (direction-aware accumulation + exponential easing + curve filtering, display-link synced). Tune step / speed / duration below."),
+                "LinearMouse 同款平滑引擎（输入曲线 + 速度/加速度增益 + 惯性衰减，120Hz 定时合成）。下方可选预设曲线或手动调四参数。",
+                "The LinearMouse smoothing engine (input curve + speed/acceleration gain + inertia decay, 120Hz synthetic). Pick a preset curve or fine-tune the four parameters below."),
             icon: "waveform.path",
             colors: IadenteTheme.dashboardColors,
             isOn: Binding(
@@ -191,31 +191,49 @@ struct TrackpadMouseSettingsView: View {
             )
         )
 
-        // —— 高级（仅平滑开启时才有意义，但仍可预设）——
+        // —— 预设曲线 ——
         IadenteControlRow(
-            IadenteL10n.t("滚动步长", "Step"),
+            IadenteL10n.t("预设曲线", "Preset"),
             subtitle: IadenteL10n.t(
-                "低于该幅度的滚轮 tick 归一抬到该值（去抖 + 提速）。默认 33.6，与 MOS 一致。",
-                "Wheel ticks below this magnitude are raised to it (de-jitter + speed). Default 33.6, same as MOS."),
-            icon: "ruler",
+                "选预设会写入对应的四参数默认值；手动调任一滑块则自动切到「自定义」。",
+                "Choosing a preset writes its default four parameters; moving any slider switches to 'Custom'."),
+            icon: "slider.horizontal.3",
+            colors: IadenteTheme.dashboardColors
+        ) {
+            Picker("", selection: presetBinding) {
+                ForEach(SmoothPreset.allCases, id: \.self) { p in
+                    Text(presetLabel(p)).tag(p)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 150)
+        }
+
+        // —— 四参数（response / speed / acceleration / inertia）——
+        IadenteControlRow(
+            IadenteL10n.t("响应", "Response"),
+            subtitle: IadenteL10n.t(
+                "越接近输入越跟手，越大越平滑滞后。0…2，默认 0.68。",
+                "Higher = snappier to input, lower = smoother lag. 0…2, default 0.68."),
+            icon: "bolt.horizontal.fill",
             colors: IadenteTheme.dashboardColors
         ) {
             HStack(spacing: 6) {
-                TextField("", value: stepBinding, format: .number.precision(.fractionLength(1)))
+                TextField("", value: responseBinding, format: .number.precision(.fractionLength(2)))
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
-                Stepper("", value: stepBinding, in: 1...100, step: 0.1)
+                Stepper("", value: responseBinding, in: 0...2, step: 0.01)
                     .labelsHidden()
             }
             .frame(width: 120)
         }
 
         IadenteControlRow(
-            IadenteL10n.t("滚动速度", "Speed"),
+            IadenteL10n.t("速度", "Speed"),
             subtitle: IadenteL10n.t(
-                "滚轮速度整体倍率：1 = 原速，>1 更快，<1 更慢；默认 2.70，与 MOS 一致。",
-                "Overall wheel-speed multiplier: 1 = native, >1 faster, <1 slower; default 2.70, same as MOS."),
+                "整体滚动速度倍率：1 = 原速，越大越快。0…8，默认 1.02。",
+                "Overall scroll-speed multiplier: 1 = native, higher = faster. 0…8, default 1.02."),
             icon: "gauge",
             colors: IadenteTheme.dashboardColors
         ) {
@@ -224,26 +242,45 @@ struct TrackpadMouseSettingsView: View {
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
-                Stepper("", value: speedBinding, in: 0.1...10, step: 0.1)
+                Stepper("", value: speedBinding, in: 0...8, step: 0.01)
                     .labelsHidden()
             }
             .frame(width: 120)
         }
 
         IadenteControlRow(
-            IadenteL10n.t("滚动时长", "Duration"),
+            IadenteL10n.t("加速度", "Acceleration"),
             subtitle: IadenteL10n.t(
-                "指数缓动时长参数：越大越顺滑、惯性滑行越久；默认 4.35，与 MOS 一致。",
-                "Exponential-ease duration: larger = smoother & longer glide; default 4.35, same as MOS."),
-            icon: "timer",
+                "高速段的增益：越大快滚时冲得越远。0…8，默认 1.10。",
+                "Gain at high speed: higher = longer reach on fast flicks. 0…8, default 1.10."),
+            icon: "arrow.up.right",
             colors: IadenteTheme.dashboardColors
         ) {
             HStack(spacing: 6) {
-                TextField("", value: durationBinding, format: .number.precision(.fractionLength(2)))
+                TextField("", value: accelerationBinding, format: .number.precision(.fractionLength(2)))
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 52)
-                Stepper("", value: durationBinding, in: 0.1...8, step: 0.05)
+                Stepper("", value: accelerationBinding, in: 0...8, step: 0.01)
+                    .labelsHidden()
+            }
+            .frame(width: 120)
+        }
+
+        IadenteControlRow(
+            IadenteL10n.t("惯性", "Inertia"),
+            subtitle: IadenteL10n.t(
+                "松手后的滑行距离：越大滑得越远。0…8，默认 0.74。",
+                "Glide after release: higher = longer coast. 0…8, default 0.74."),
+            icon: "wind",
+            colors: IadenteTheme.dashboardColors
+        ) {
+            HStack(spacing: 6) {
+                TextField("", value: inertiaBinding, format: .number.precision(.fractionLength(2)))
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 52)
+                Stepper("", value: inertiaBinding, in: 0...8, step: 0.01)
                     .labelsHidden()
             }
             .frame(width: 120)
@@ -315,12 +352,30 @@ struct TrackpadMouseSettingsView: View {
         )
     }
 
-    private var stepBinding: Binding<Double> {
+    private var presetBinding: Binding<SmoothPreset> {
         Binding(
-            get: { model.config.mouseScrollStep },
+            get: { model.config.mouseScrollPreset },
+            set: { p in
+                model.config.mouseScrollPreset = p
+                if p != .custom {
+                    let d = p.defaultConfiguration
+                    model.config.mouseScrollResponse = d.response
+                    model.config.mouseScrollSpeed = d.speed
+                    model.config.mouseScrollAcceleration = d.acceleration
+                    model.config.mouseScrollInertia = d.inertia
+                }
+                model.save()
+            }
+        )
+    }
+
+    private var responseBinding: Binding<Double> {
+        Binding(
+            get: { model.config.mouseScrollResponse },
             set: { v in
-                guard v.isFinite, v > 0 else { return }
-                model.config.mouseScrollStep = min(100, max(1, (v * 10).rounded() / 10))
+                guard v.isFinite else { return }
+                model.config.mouseScrollResponse = min(2.0, max(0, (v * 100).rounded() / 100))
+                model.config.mouseScrollPreset = .custom
                 model.save()
             }
         )
@@ -330,22 +385,54 @@ struct TrackpadMouseSettingsView: View {
         Binding(
             get: { model.config.mouseScrollSpeed },
             set: { v in
-                guard v.isFinite, v > 0 else { return }
-                model.config.mouseScrollSpeed = min(10, max(0.1, (v * 100).rounded() / 100))
+                guard v.isFinite else { return }
+                model.config.mouseScrollSpeed = min(8, max(0, (v * 100).rounded() / 100))
+                model.config.mouseScrollPreset = .custom
                 model.save()
             }
         )
     }
 
-    private var durationBinding: Binding<Double> {
+    private var accelerationBinding: Binding<Double> {
         Binding(
-            get: { model.config.mouseScrollDuration },
+            get: { model.config.mouseScrollAcceleration },
             set: { v in
-                guard v.isFinite, v > 0 else { return }
-                model.config.mouseScrollDuration = min(8, max(0.1, (v * 100).rounded() / 100))
+                guard v.isFinite else { return }
+                model.config.mouseScrollAcceleration = min(8, max(0, (v * 100).rounded() / 100))
+                model.config.mouseScrollPreset = .custom
                 model.save()
             }
         )
+    }
+
+    private var inertiaBinding: Binding<Double> {
+        Binding(
+            get: { model.config.mouseScrollInertia },
+            set: { v in
+                guard v.isFinite else { return }
+                model.config.mouseScrollInertia = min(8, max(0, (v * 100).rounded() / 100))
+                model.config.mouseScrollPreset = .custom
+                model.save()
+            }
+        )
+    }
+
+    private func presetLabel(_ p: SmoothPreset) -> String {
+        switch p {
+        case .custom: return IadenteL10n.t("自定义", "Custom")
+        case .linear: return IadenteL10n.t("线性", "Linear")
+        case .easeIn: return IadenteL10n.t("缓入", "Ease In")
+        case .easeOut: return IadenteL10n.t("缓出", "Ease Out")
+        case .easeInOut: return IadenteL10n.t("缓入缓出", "Ease In Out")
+        case .quadratic: return IadenteL10n.t("二次缓入", "Ease In Quad")
+        case .cubic: return IadenteL10n.t("三次缓入", "Ease In Cubic")
+        case .quartic: return IadenteL10n.t("四次缓入", "Ease In Quartic")
+        case .easeOutCubic: return IadenteL10n.t("三次缓出", "Ease Out Cubic")
+        case .easeInOutCubic: return IadenteL10n.t("三次缓入缓出", "Ease In Out Cubic")
+        case .easeOutQuartic: return IadenteL10n.t("四次缓出", "Ease Out Quartic")
+        case .easeInOutQuartic: return IadenteL10n.t("四次缓入缓出", "Ease In Out Quartic")
+        case .smooth: return IadenteL10n.t("顺滑", "Smooth")
+        }
     }
 
     private func edgeActionLabel(_ a: TouchpadEdgeAction) -> String {

@@ -246,8 +246,8 @@ enum FeatureCatalog {
                 icon: "mouse.fill",
                 colors: IadenteTheme.dashboardColors,
                 subtitle: IadenteL10n.t(
-                    "鼠标滚轮独立反转、MOS 同款平滑引擎（滚动步长 / 速度 / 时长三参数）；只改鼠标、绝不碰触控板，默认全关。光标加速度由系统设置控制。",
-                    "Invert the wheel and MOS-style smooth scrolling (step / speed / duration) — mouse only, never the trackpad, all off by default. Cursor acceleration is set in System Settings."),
+                    "鼠标滚轮独立反转、LinearMouse 同款平滑引擎（响应 / 速度 / 加速度 / 惯性四参数 + 预设曲线）；只改鼠标、绝不碰触控板，默认全关。光标加速度由系统设置控制。",
+                    "Invert the wheel and LinearMouse-style smooth scrolling (response / speed / acceleration / inertia + preset curves) — mouse only, never the trackpad, all off by default. Cursor acceleration is set in System Settings."),
                 hotkeyPrefixes: [])
 
         default:

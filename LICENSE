@@ -16,8 +16,16 @@ along with this program.  If not, see <https://www.gnu.org/licenses/gpl-3.0.html
 
 ---
 
-本软件合并自以下自有项目：
+本软件合并自以下项目，并遵循各自的许可证：
+
+自有 / 派生项目：
 - Macindow（内部名 MacTiler，原 MIT 许可）
 - maconitor（原 GPL-3.0，源自 Stasis 项目）
+
+第三方组件（保留其原有许可证与版权声明）：
+- LinearMouse（MIT License，Copyright 2021–2026 LinearMouse）— 鼠标平滑滚动引擎，源码见 Sources/macall/Features/Mouse/MouseScrollEngine.swift 顶部 MIT 版权头。
+- MOS（CC BY-NC 4.0，Copyright Caldis）— 鼠标滚动算法的 clean-room 参考，无源码拷贝。
+- SMCKit / smc（MIT，Copyright (c) 2025 Sriman Achanta）/ khashl（MIT，Copyright (c) 2019– by Attractive Chaos）— SMC 子系统内置组件，保留各自文件头部 MIT 声明。
+- Vorssaint（ported into Macindow Preview / Vorssaint）— 屏幕预览 / 窗口切换子系统。
 
 完整许可证文本：https://www.gnu.org/licenses/gpl-3.0.txt

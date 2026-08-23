@@ -128,6 +128,26 @@ bash build.sh                     # 编译 + 组装 .app（默认不打包 dmg�
 
 ---
 
+## 致谢 / Acknowledgements
+
+macall 是站在许多优秀开源项目肩膀上的产物。以下项目以**代码复用**或**算法 / 设计参考**的方式被纳入本软件，特此感谢它们的作者与社区贡献者。
+
+### 代码复用 / 集成（含源码）
+- **[LinearMouse](https://github.com/linearmouse/linearmouse)** — MIT License（Copyright 2021–2026 LinearMouse）。鼠标平滑滚动引擎：自 build 144 起直接复用其 `SmoothedScrollingEngine` 与滚动事件投递实现，并按 macall 的线程模型做了适配（保留其 MIT 版权头于 `MouseScrollEngine.swift`）。
+- **Macindow**（内部名 MacTiler，原 MIT 许可）— 整体架构与证书签名脚本（`setup-cert.sh`）参考。
+- **maconitor**（原 GPL-3.0，源自 Stasis 项目）— IOKit 电池读取链路与 SMCKit 封装集成。
+- **SMCKit** — SMC 传感器读取封装（随 maconitor 引入）。
+- **smc**（MIT，Copyright (c) 2025 Sriman Achanta）— 随 SMC 子系统内置的 `smc.c` / `smc.h`。
+- **khashl**（MIT，Copyright (c) 2019– by Attractive Chaos）— 随 SMC 子系统内置的哈希头文件 `khashl.h`。
+- **Vorssaint**（ported into Macindow Preview / Vorssaint）— 屏幕预览 / 窗口切换子系统复制移植。
+
+### 算法 / 设计参考（clean-room，无源码拷贝）
+- **[MOS](https://github.com/Caldis/Mos)** — CC BY-NC 4.0（Copyright Caldis）。鼠标滚动平滑算法的研究对象：build 141 起以其数学与参数为基础做 clean-room 重写；build 144 虽改用 LinearMouse 引擎，但 MOS 的设计启发仍在致谢之列。
+
+衷心感谢以上所有项目的作者与开源社区的贡献。
+
+---
+
 ## 许可证
 
 [GPL-3.0](LICENSE)。本项目集成了 maconitor（GPL-3.0）的 IOKit 电池读取链路，故整体须保持 GPL-3.0，衍生作品也须开源。

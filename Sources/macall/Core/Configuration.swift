@@ -119,14 +119,18 @@ struct Configuration: Codable {
 
     /// 鼠标优化 - 滚轮独立反转（只影响鼠标滚轮，不碰触控板）。默认 false。
     var mouseScrollInvert: Bool = false
-    /// 鼠标优化 - 平滑滚动（参数化惯性引擎，替代旧版 light/full 二选一）。默认 false。
+    /// 鼠标优化 - 平滑滚动（LinearMouse 惯性引擎）。默认 false。
     var mouseSmoothScroll: Bool = false
-    /// 鼠标优化 - 滚动步长（MOS step）：低于该幅度的 tick 归一抬到该值（去抖 + 提速），默认 33.6（与 MOS 一致）。
-    var mouseScrollStep: Double = 33.6
-    /// 鼠标优化 - 滚动速度倍率（MOS speed）：能量累积的倍率，默认 2.70（与 MOS 一致）。
-    var mouseScrollSpeed: Double = 2.70
-    /// 鼠标优化 - 滚动时长（MOS duration）：指数缓动参数，越大越顺滑、滑行越久；默认 4.35（与 MOS 一致）。
-    var mouseScrollDuration: Double = 4.35
+    /// 鼠标优化 - 平滑预设曲线（easeInOut 等 13 档），custom 表示手动调四参数。默认 easeInOut。
+    var mouseScrollPreset: SmoothPreset = .easeInOut
+    /// 鼠标优化 - 响应（LinearMouse response）：0…2，越快贴合输入。默认 0.68（easeInOut 预设值）。
+    var mouseScrollResponse: Double = 0.68
+    /// 鼠标优化 - 速度（LinearMouse speed）：0…8，越大滚得越快。默认 1.02。
+    var mouseScrollSpeed: Double = 1.02
+    /// 鼠标优化 - 加速度（LinearMouse acceleration）：0…8，越大高速段增益越多。默认 1.10。
+    var mouseScrollAcceleration: Double = 1.10
+    /// 鼠标优化 - 惯性（LinearMouse inertia）：0…8，越大松手后滑得越远。默认 0.74。
+    var mouseScrollInertia: Double = 0.74
 
     init() {}
 
@@ -367,7 +371,7 @@ struct Configuration: Codable {
         case enabled, gap, monitorShowPercentage, enabledFeatures, enabledHotkeys, hotkeys, previewEnabled, outputDeviceUIDs, perAppVolume, perAppMuted, perAppDeviceUIDs, autoRouteOutput, devicePriority, outputSwitcherDeviceUIDs, dockToggleBehavior, edgeSnapSelectorEnabled, edgeSnapLeftLayout, edgeSnapRightLayout
         case hiddenAudioApps, hiddenAudioAppNames, audioDeviceOrder, hiddenAudioDevices
         case clipboardMaxItems, clipboardRetentionDays, clipboardKeepImages, clipboardKeepFiles, magnifierZoom, maxTemporaryScenes, defaultInputDeviceUID, systemSoundOutputDeviceUID, autoDuckOnHeadphoneUnplug, autoDuckTargetVolume, touchpadSensitivity, touchpadStartZone, touchpadMinTravel, touchpadLeftAction, touchpadRightAction, touchpadHaptic
-        case mouseScrollInvert, mouseSmoothScroll, mouseScrollStep, mouseScrollSpeed, mouseScrollDuration
+        case mouseScrollInvert, mouseSmoothScroll, mouseScrollPreset, mouseScrollResponse, mouseScrollSpeed, mouseScrollAcceleration, mouseScrollInertia
     }
 
     init(from d: Decoder) throws {
@@ -412,9 +416,11 @@ struct Configuration: Codable {
         touchpadHaptic = try c.decodeIfPresent(Bool.self, forKey: .touchpadHaptic) ?? true
         mouseScrollInvert = try c.decodeIfPresent(Bool.self, forKey: .mouseScrollInvert) ?? false
         mouseSmoothScroll = try c.decodeIfPresent(Bool.self, forKey: .mouseSmoothScroll) ?? false
-        mouseScrollStep = try c.decodeIfPresent(Double.self, forKey: .mouseScrollStep) ?? 33.6
-        mouseScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .mouseScrollSpeed) ?? 2.70
-        mouseScrollDuration = try c.decodeIfPresent(Double.self, forKey: .mouseScrollDuration) ?? 4.35
+        mouseScrollPreset = try c.decodeIfPresent(SmoothPreset.self, forKey: .mouseScrollPreset) ?? .easeInOut
+        mouseScrollResponse = try c.decodeIfPresent(Double.self, forKey: .mouseScrollResponse) ?? 0.68
+        mouseScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .mouseScrollSpeed) ?? 1.02
+        mouseScrollAcceleration = try c.decodeIfPresent(Double.self, forKey: .mouseScrollAcceleration) ?? 1.10
+        mouseScrollInertia = try c.decodeIfPresent(Double.self, forKey: .mouseScrollInertia) ?? 0.74
     }
 
     func encode(to e: Encoder) throws {
@@ -459,8 +465,10 @@ struct Configuration: Codable {
         try c.encode(touchpadHaptic, forKey: .touchpadHaptic)
         try c.encode(mouseScrollInvert, forKey: .mouseScrollInvert)
         try c.encode(mouseSmoothScroll, forKey: .mouseSmoothScroll)
-        try c.encode(mouseScrollStep, forKey: .mouseScrollStep)
+        try c.encode(mouseScrollPreset, forKey: .mouseScrollPreset)
+        try c.encode(mouseScrollResponse, forKey: .mouseScrollResponse)
         try c.encode(mouseScrollSpeed, forKey: .mouseScrollSpeed)
-        try c.encode(mouseScrollDuration, forKey: .mouseScrollDuration)
+        try c.encode(mouseScrollAcceleration, forKey: .mouseScrollAcceleration)
+        try c.encode(mouseScrollInertia, forKey: .mouseScrollInertia)
     }
 }
