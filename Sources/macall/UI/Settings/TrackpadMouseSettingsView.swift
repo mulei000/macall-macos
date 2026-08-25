@@ -90,6 +90,19 @@ struct TrackpadMouseSettingsView: View {
             .frame(width: 190)
         }
 
+        IadenteSettingToggle(
+            IadenteL10n.t("仅单指触发", "Single-finger only"),
+            subtitle: IadenteL10n.t(
+                "开启后只有触控板上恰好 1 根手指时才调节亮度/音量；出现 2+ 手指（如双指右缘内滑唤通知中心、双指滚动）一律不触发并取消进行中的调节，最大限度减少误触。关闭则维持原有宽松行为。",
+                "When on, adjust only if exactly one finger is on the trackpad; 2+ fingers (e.g. two-finger swipe for Notification Center, two-finger scroll) never trigger and cancel any in-progress adjustment. Off keeps the previous permissive behavior."),
+            icon: "hand.tap.fill",
+            colors: IadenteTheme.dashboardColors,
+            isOn: Binding(
+                get: { model.config.touchpadSingleFinger },
+                set: { model.config.touchpadSingleFinger = $0; model.save() }
+            )
+        )
+
         IadenteRowDivider()
 
         IadenteControlRow(

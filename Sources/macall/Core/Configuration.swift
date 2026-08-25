@@ -116,6 +116,10 @@ struct Configuration: Codable {
     var touchpadRightAction: TouchpadEdgeAction = .volume
     /// 调节时是否给出触觉反馈。
     var touchpadHaptic: Bool = true
+    /// 触控板调节 - 仅单指触发：开启后只有当触控板上恰好 1 根手指时才触发调节；
+    /// 出现 2+ 手指（如双指右缘内滑唤通知中心、双指滚动）一律不触发并取消进行中的调节。
+    /// 默认 true（严格单指，最大限度减少误触）。关闭则维持原有宽松行为。
+    var touchpadSingleFinger: Bool = true
 
     /// 鼠标优化 - 滚轮独立反转（只影响鼠标滚轮，不碰触控板）。默认 false。
     var mouseScrollInvert: Bool = false
@@ -368,7 +372,7 @@ struct Configuration: Codable {
     private enum CodingKeys: String, CodingKey {
         case enabled, gap, monitorShowPercentage, enabledFeatures, enabledHotkeys, hotkeys, previewEnabled, outputDeviceUIDs, perAppVolume, perAppMuted, perAppDeviceUIDs, autoRouteOutput, devicePriority, outputSwitcherDeviceUIDs, dockToggleBehavior, edgeSnapSelectorEnabled, edgeSnapLeftLayout, edgeSnapRightLayout
         case hiddenAudioApps, hiddenAudioAppNames, audioDeviceOrder, hiddenAudioDevices
-        case clipboardMaxItems, clipboardRetentionDays, clipboardKeepImages, clipboardKeepFiles, magnifierZoom, maxTemporaryScenes, defaultInputDeviceUID, systemSoundOutputDeviceUID, autoDuckOnHeadphoneUnplug, autoDuckTargetVolume, touchpadSensitivity, touchpadStartZone, touchpadMinTravel, touchpadLeftAction, touchpadRightAction, touchpadHaptic
+        case clipboardMaxItems, clipboardRetentionDays, clipboardKeepImages, clipboardKeepFiles, magnifierZoom, maxTemporaryScenes, defaultInputDeviceUID, systemSoundOutputDeviceUID, autoDuckOnHeadphoneUnplug, autoDuckTargetVolume, touchpadSensitivity, touchpadStartZone, touchpadMinTravel, touchpadLeftAction, touchpadRightAction, touchpadHaptic, touchpadSingleFinger
         case mouseScrollInvert, mouseSmoothScroll, mouseScrollSpeed, mouseScrollStep, mouseScrollDuration
     }
 
@@ -412,6 +416,7 @@ struct Configuration: Codable {
         touchpadLeftAction = try c.decodeIfPresent(TouchpadEdgeAction.self, forKey: .touchpadLeftAction) ?? .brightness
         touchpadRightAction = try c.decodeIfPresent(TouchpadEdgeAction.self, forKey: .touchpadRightAction) ?? .volume
         touchpadHaptic = try c.decodeIfPresent(Bool.self, forKey: .touchpadHaptic) ?? true
+        touchpadSingleFinger = try c.decodeIfPresent(Bool.self, forKey: .touchpadSingleFinger) ?? true
         mouseScrollInvert = try c.decodeIfPresent(Bool.self, forKey: .mouseScrollInvert) ?? false
         mouseSmoothScroll = try c.decodeIfPresent(Bool.self, forKey: .mouseSmoothScroll) ?? false
         mouseScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .mouseScrollSpeed) ?? 2.70
@@ -459,6 +464,7 @@ struct Configuration: Codable {
         try c.encode(touchpadLeftAction, forKey: .touchpadLeftAction)
         try c.encode(touchpadRightAction, forKey: .touchpadRightAction)
         try c.encode(touchpadHaptic, forKey: .touchpadHaptic)
+        try c.encode(touchpadSingleFinger, forKey: .touchpadSingleFinger)
         try c.encode(mouseScrollInvert, forKey: .mouseScrollInvert)
         try c.encode(mouseSmoothScroll, forKey: .mouseSmoothScroll)
         try c.encode(mouseScrollSpeed, forKey: .mouseScrollSpeed)

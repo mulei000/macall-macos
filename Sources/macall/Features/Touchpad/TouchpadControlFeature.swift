@@ -199,6 +199,14 @@ final class TouchpadControlFeature: Feature {
         // 防御：私有框架回调一旦传入异常 nFingers 直接退出，绝不做越界访问。
         guard nFingers > 0, nFingers <= 64 else { return }
 
+        // 仅单指模式：要求当前帧只有 1 根手指，否则不锁定（防双指手势误触，
+        // 例如双指右缘内滑唤通知中心）。关闭时维持原有宽松行为。
+        let singleFingerOK = !config.touchpadSingleFinger || nFingers == 1
+        // 仅单指模式：进行中若出现 2+ 手指立即取消（兜底，覆盖「第二指已在场」的情形）。
+        if config.touchpadSingleFinger, nFingers > 1, gState == .holding {
+            endHold()
+        }
+
         var seen = Set<Int32>()
         for i in 0..<Int(nFingers) {
             // touches 是「连续的 MTTouch 结构体数组」（MTTouch*），按 stride 逐指推进。
@@ -226,6 +234,7 @@ final class TouchpadControlFeature: Feature {
                 // 边缘滑入：必须从最外缘起手、向内滑过阈值且以横向为主
                 // （向内位移 ≥ 垂直位移，正常滚动是垂直的）才锁定调节，防误触。
                 if gState == .idle,
+                   singleFingerOK,
                    let t = fingers[path], let s = t.side, !t.armed,
                    inwardTravel(t) >= Float(config.touchpadMinTravel),
                    inwardTravel(t) >= abs(t.lastY - t.downY) {
