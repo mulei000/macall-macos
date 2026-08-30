@@ -134,6 +134,22 @@ struct Configuration: Codable {
     /// 1 - sqrt(duration / 5.2)，决定每帧逼近速率。默认 4.35。
     var mouseScrollDuration: Double = 4.35
 
+    /// 快捷键速查：用户手动隐藏的条目。元素有两种形态：
+    /// - 内置快捷键的 action key（如 `"snap.leftThird"`）→ 只隐藏这一条；
+    /// - `"module:" + 功能 id`（如 `"module:windowsnap"`）→ 整个模块都不显示。
+    /// 默认空集（全部显示）；老配置无此键也走默认，升级零行为变化。
+    var cheatSheetHiddenKeys: Set<String> = []
+    /// 快捷键速查：用户自定义条目（记录其他软件的快捷键，仅展示、不参与绑定）。
+    var cheatSheetCustomEntries: [CheatSheetEntry] = []
+    /// 快捷键速查：**大分类**（沿用设置页标签页 `MacallSettingsTab`）的显示顺序，存 case 名。
+    /// 未列出的排在后面、按设置页侧栏顺序。管理界面点 ▲▼ 时会把当前完整顺序写进来。
+    var cheatSheetCategoryOrder: [String] = []
+    /// 快捷键速查：**小功能**的显示顺序，存功能 id（如 "miccontrol"）。未列出的排在后面。
+    var cheatSheetModuleOrder: [String] = []
+    /// 快捷键速查：条目的显示顺序，存 action key（全局一张表，排序时只取同一模块内的相对次序）。
+    /// 未列出的排在后面、按 key 字母序——顺带修掉「字典遍历导致每次弹出顺序都可能变」的老问题。
+    var cheatSheetEntryOrder: [String] = []
+
     init() {}
 
     // MARK: - Defaults
@@ -274,6 +290,7 @@ struct Configuration: Codable {
         case "power.lock": return IadenteL10n.t("锁屏", "Lock Screen")
         case "power.toggleDark": return IadenteL10n.t("切换深色模式", "Toggle Dark Mode")
         case "snippets.show": return IadenteL10n.t("文字片段", "Text Snippets")
+        case "clipboard.show": return IadenteL10n.t("剪贴板历史", "Clipboard History")
         case "qr.show": return IadenteL10n.t("二维码", "QR Code")
         case "colorpicker.pick": return IadenteL10n.t("屏幕取色", "Screen Color Picker")
         case "volume.mute": return IadenteL10n.t("静音切换", "Toggle Mute")
@@ -289,8 +306,16 @@ struct Configuration: Codable {
         case "ddc.volumeDown": return IadenteL10n.t("显示器音量减", "Monitor Volume Down")
         case "ddc.volumeUp": return IadenteL10n.t("显示器音量加", "Monitor Volume Up")
         case "keyboardclean.toggle": return IadenteL10n.t("清洁模式", "Clean Mode")
-        default: return key
+        default: return Self.fallbackLabel(for: key)
         }
+    }
+
+    /// 未登记标签时的兜底。直接吐原始 key（`clipboard.show` 这种）在中文界面里很突兀，
+    /// 至少取最后一段当名字。真正的修法是把它登记进上面的 switch——
+    /// 新增快捷键时记得一并补上，别指望这个兜底。
+    private static func fallbackLabel(for key: String) -> String {
+        guard let tail = key.split(separator: ".").last, !tail.isEmpty else { return key }
+        return tail.prefix(1).uppercased() + tail.dropFirst()
     }
 
     // MARK: - Feature enable state
@@ -374,6 +399,7 @@ struct Configuration: Codable {
         case hiddenAudioApps, hiddenAudioAppNames, audioDeviceOrder, hiddenAudioDevices
         case clipboardMaxItems, clipboardRetentionDays, clipboardKeepImages, clipboardKeepFiles, magnifierZoom, maxTemporaryScenes, defaultInputDeviceUID, systemSoundOutputDeviceUID, autoDuckOnHeadphoneUnplug, autoDuckTargetVolume, touchpadSensitivity, touchpadStartZone, touchpadMinTravel, touchpadLeftAction, touchpadRightAction, touchpadHaptic, touchpadSingleFinger
         case mouseScrollInvert, mouseSmoothScroll, mouseScrollSpeed, mouseScrollStep, mouseScrollDuration
+        case cheatSheetHiddenKeys, cheatSheetCustomEntries, cheatSheetCategoryOrder, cheatSheetModuleOrder, cheatSheetEntryOrder
     }
 
     init(from d: Decoder) throws {
@@ -422,6 +448,11 @@ struct Configuration: Codable {
         mouseScrollSpeed = try c.decodeIfPresent(Double.self, forKey: .mouseScrollSpeed) ?? 2.70
         mouseScrollStep = try c.decodeIfPresent(Double.self, forKey: .mouseScrollStep) ?? 33.6
         mouseScrollDuration = try c.decodeIfPresent(Double.self, forKey: .mouseScrollDuration) ?? 4.35
+        cheatSheetHiddenKeys = try c.decodeIfPresent(Set<String>.self, forKey: .cheatSheetHiddenKeys) ?? []
+        cheatSheetCustomEntries = try c.decodeIfPresent([CheatSheetEntry].self, forKey: .cheatSheetCustomEntries) ?? []
+        cheatSheetCategoryOrder = try c.decodeIfPresent([String].self, forKey: .cheatSheetCategoryOrder) ?? []
+        cheatSheetModuleOrder = try c.decodeIfPresent([String].self, forKey: .cheatSheetModuleOrder) ?? []
+        cheatSheetEntryOrder = try c.decodeIfPresent([String].self, forKey: .cheatSheetEntryOrder) ?? []
     }
 
     func encode(to e: Encoder) throws {
@@ -470,5 +501,31 @@ struct Configuration: Codable {
         try c.encode(mouseScrollSpeed, forKey: .mouseScrollSpeed)
         try c.encode(mouseScrollStep, forKey: .mouseScrollStep)
         try c.encode(mouseScrollDuration, forKey: .mouseScrollDuration)
+        try c.encode(cheatSheetHiddenKeys, forKey: .cheatSheetHiddenKeys)
+        try c.encode(cheatSheetCustomEntries, forKey: .cheatSheetCustomEntries)
+        try c.encode(cheatSheetCategoryOrder, forKey: .cheatSheetCategoryOrder)
+        try c.encode(cheatSheetModuleOrder, forKey: .cheatSheetModuleOrder)
+        try c.encode(cheatSheetEntryOrder, forKey: .cheatSheetEntryOrder)
+    }
+}
+
+// MARK: - 快捷键速查的自定义条目
+
+/// 速查浮层里的用户自定义条目：用来记录**其他软件**的快捷键（Figma / VS Code / 系统…）。
+/// 只做展示，不参与 macall 的快捷键绑定，也不参与冲突检测。
+struct CheatSheetEntry: Codable, Hashable, Identifiable {
+    var id: UUID
+    /// 分组名（如 "Figma"、"VS Code"、"系统"）。同名条目在速查里自动归为一组。
+    var group: String
+    /// 这条快捷键做什么（如 "显示图层面板"）。
+    var label: String
+    /// 组合键。
+    var spec: HotkeySpec
+
+    init(id: UUID = UUID(), group: String, label: String, spec: HotkeySpec) {
+        self.id = id
+        self.group = group
+        self.label = label
+        self.spec = spec
     }
 }

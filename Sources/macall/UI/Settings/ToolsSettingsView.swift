@@ -24,7 +24,9 @@ struct ToolsSettingsView: View {
 
             FeatureModuleCard(model: model, featureID: "clipboardocr")
 
-            FeatureModuleCard(model: model, featureID: "hotkeycheatsheet")
+            FeatureModuleCard(model: model, featureID: "hotkeycheatsheet") {
+                CheatSheetManageButton(model: model)
+            }
 
             FeatureModuleCard(model: model, featureID: "power") {
                 PowerTestRows(model: model)

@@ -181,7 +181,9 @@ struct GeneralSettingsView: View {
                 PermissionsPane()
             }
 
-            FeatureModuleCard(model: model, featureID: "hotkeycheatsheet")
+            FeatureModuleCard(model: model, featureID: "hotkeycheatsheet") {
+                CheatSheetManageButton(model: model)
+            }
         }
         .onChange(of: launchAtLogin) { _, newValue in
             guard !suppressLoginToggle else {

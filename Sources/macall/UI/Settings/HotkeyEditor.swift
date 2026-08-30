@@ -209,12 +209,15 @@ struct FeatureHotkeyRows: View {
 
 // MARK: - 快捷键录制表单（移植自 HotkeysSettingsView）
 
-private struct HotkeyCaptureTarget: Identifiable {
+/// 注：这两个类型原本是 fileprivate，为让「快捷键速查 → 管理显示项」里的自定义条目
+/// 能复用同一套录制交互（按键捕获 + 冲突提示 + ⌘⇧4 胶囊展示），提升为 internal。
+/// 行为未做任何改动，仅放宽可见性。
+struct HotkeyCaptureTarget: Identifiable {
     let id: String
     let label: String
 }
 
-private struct HotkeyCaptureSheet: View {
+struct HotkeyCaptureSheet: View {
     let target: HotkeyCaptureTarget
     let existing: [(key: String, label: String, spec: HotkeySpec)]
     let onCommit: (HotkeySpec) -> Void
