@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GeneralSettingsView: View {
     @ObservedObject var model: SettingsModel
@@ -12,6 +13,9 @@ struct GeneralSettingsView: View {
     @State private var launchAlert: LaunchAlert?
     /// 回弹开关时阻止 onChange 二次触发导致的循环。
     @State private var suppressLoginToggle = false
+    /// 导入/导出出错时的提示。
+    @State private var showError = false
+    @State private var errorMessage = ""
 
     private enum LaunchAlert: Identifiable {
         case registerFailed
@@ -184,6 +188,37 @@ struct GeneralSettingsView: View {
             FeatureModuleCard(model: model, featureID: "hotkeycheatsheet") {
                 CheatSheetManageButton(model: model)
             }
+
+            IadenteCard(
+                IadenteL10n.t("配置备份", "Config Backup"),
+                subtitle: IadenteL10n.t(
+                    "把全部设置导出成一个文件（含快捷键、排序、各功能开关），换机或重装后可一键导入还原。",
+                    "Export all settings to a file (hotkeys, ordering, every toggle) and import to restore on a new machine."
+                ),
+                icon: "arrow.up.arrow.down.square",
+                colors: IadenteTheme.advancedColors
+            ) {
+                HStack(spacing: 10) {
+                    Button {
+                        exportConfig()
+                    } label: {
+                        Label(IadenteL10n.t("导出配置", "Export…"), systemImage: "square.and.arrow.up")
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(IadenteActionButtonStyle(colors: IadenteTheme.advancedColors))
+
+                    Button {
+                        importConfig()
+                    } label: {
+                        Label(IadenteL10n.t("导入配置", "Import…"), systemImage: "square.and.arrow.down")
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(IadenteActionButtonStyle(colors: IadenteTheme.advancedColors))
+
+                    Spacer(minLength: 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .onChange(of: launchAtLogin) { _, newValue in
             guard !suppressLoginToggle else {
@@ -236,6 +271,11 @@ struct GeneralSettingsView: View {
                 )
             }
         }
+        .alert(IadenteL10n.t("出错了", "Something went wrong"), isPresented: $showError) {
+            Button(IadenteL10n.t("好", "OK"), role: .cancel) {}
+        } message: {
+            Text(errorMessage)
+        }
     }
 
     private func openLoginItemsSettings() {
@@ -244,6 +284,68 @@ struct GeneralSettingsView: View {
         ) {
             NSWorkspace.shared.open(url)
         }
+    }
+
+// MARK: - 配置导入 / 导出
+
+    /// 导出：把整个 `Configuration` 序列化成一个 JSON 文件，由用户挑保存位置。
+    /// 覆盖快捷键、排序、各功能开关等全部设置。
+    private func exportConfig() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "macall-config-\(Self.dateStamp()).json"
+        panel.allowedContentTypes = [.json]
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let data = try JSONEncoder().encode(self.model.config)
+                try data.write(to: url, options: .atomic)
+            } catch {
+                self.errorMessage = IadenteL10n.t(
+                    "导出失败：\(error.localizedDescription)",
+                    "Export failed: \(error.localizedDescription)")
+                self.showError = true
+            }
+        }
+    }
+
+    /// 导入：读入 JSON 还原整个 `Configuration`。导入前自动把当前配置备份成
+    /// `config.backup.json`，万一导入错文件可手动回滚。整份替换当前设置。
+    private func importConfig() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                let data = try Data(contentsOf: url)
+                var incoming = try JSONDecoder().decode(Configuration.self, from: data)
+                // 与 Configuration.load() 一致：补齐内置快捷键，避免导入残缺文件后运行态丢键。
+                for (k, v) in Configuration.defaultHotkeys() where incoming.hotkeys[k] == nil {
+                    incoming.hotkeys[k] = v
+                }
+                // 导入前自动备份当前配置，便于回滚。
+                if let cur = try? JSONEncoder().encode(self.model.config) {
+                    try? cur.write(
+                        to: Configuration.url
+                            .deletingLastPathComponent()
+                            .appendingPathComponent("config.backup.json"),
+                        options: .atomic)
+                }
+                self.model.config = incoming
+                self.model.save()
+            } catch {
+                self.errorMessage = IadenteL10n.t(
+                    "导入失败：文件不是有效的 macall 配置（\(error.localizedDescription)）",
+                    "Import failed: not a valid macall config (\(error.localizedDescription))")
+                self.showError = true
+            }
+        }
+    }
+
+    private static func dateStamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        return f.string(from: Date())
     }
 
 // MARK: - 权限诊断面板

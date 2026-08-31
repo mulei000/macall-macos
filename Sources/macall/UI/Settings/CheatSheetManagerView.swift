@@ -114,6 +114,7 @@ struct CheatSheetManagerView: View {
             CheatSheetEntryEditor(
                 existing: model.config.cheatSheetCustomEntries,
                 editing: target.entry,
+                presetGroup: target.presetGroup,
                 onSave: { group, label, spec in
                     if let original = target.entry {
                         updateEntry(original, group: group, label: label, spec: spec)
@@ -259,12 +260,12 @@ struct CheatSheetManagerView: View {
                 sectionHeader(
                     IadenteL10n.t("其他软件", "Other Apps"),
                     subtitle: IadenteL10n.t(
-                        "记下别的软件的快捷键，一起显示在速查里（只记录展示，不会让 macall 去绑定）。",
-                        "Write down other apps' shortcuts to show alongside (display only — macall won't bind them)."),
+                        "按软件分组记录快捷键，一个软件可记多条；一起显示在速查里（只记录展示，不会让 macall 去绑定）。",
+                        "Group shortcuts by app — one app can hold several. Shown alongside in the cheat sheet (display only)."),
                     icon: "square.grid.2x2")
                 Spacer(minLength: 0)
                 Button(IadenteL10n.t("添加", "Add")) {
-                    editorTarget = EditorTarget(entry: nil)
+                    editorTarget = EditorTarget(entry: nil, presetGroup: "")
                 }
                 .controlSize(.small)
                 .buttonStyle(IadenteActionButtonStyle(colors: colors))
@@ -275,30 +276,70 @@ struct CheatSheetManagerView: View {
                     "还没有自定义条目。点「添加」记一条，比如 Figma 的某个快捷键。",
                     "Nothing yet. Hit Add to record one — a Figma shortcut, for example."))
             } else {
-                ForEach(model.config.cheatSheetCustomEntries) { entry in
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(entry.label)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .lineLimit(1)
-                            Text(entry.group.isEmpty
-                                 ? IadenteL10n.t("自定义", "Custom")
-                                 : entry.group)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 8)
-                        comboChip(entry.spec)
-                        Button(IadenteL10n.t("编辑", "Edit")) {
-                            editorTarget = EditorTarget(entry: entry)
-                        }
-                        .controlSize(.small)
-                        Button(IadenteL10n.t("删除", "Delete")) { deleteEntry(entry) }
-                            .controlSize(.small)
-                    }
+                // 先取值再枚举：customGroups 是计算属性，放进闭包里会被反复重算。
+                let groups = customGroups
+                ForEach(groups) { grp in
+                    customGroupBlock(grp)
                     IadenteRowDivider()
                 }
+            }
+        }
+    }
+
+    /// 把自定义条目按 `group` 聚合成分组区块：一个软件一条标题，组内可有多条。
+    /// 空分组名回落到本地化「自定义」，与浮层 `customGroups` 的聚合口径一致。
+    private var customGroups: [CustomGroup] {
+        let fallback = IadenteL10n.t("自定义", "Custom")
+        var buckets: [String: [CheatSheetEntry]] = [:]
+        var order: [String] = []
+        for item in model.config.cheatSheetCustomEntries {
+            let trimmed = item.group.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmed.isEmpty ? fallback : trimmed
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order.map { key in
+            let raw = (key == fallback) ? "" : key
+            return CustomGroup(id: key, rawGroup: raw, displayName: key,
+                               entries: buckets[key] ?? [])
+        }
+    }
+
+    private func customGroupBlock(_ grp: CustomGroup) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "command")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Text(grp.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(IadenteL10n.t("\(grp.entries.count) 条", "\(grp.entries.count) keys"))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button {
+                    editorTarget = EditorTarget(entry: nil, presetGroup: grp.rawGroup)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .controlSize(.small)
+                .help(IadenteL10n.t("在本组再加一条", "Add one to this group"))
+            }
+            ForEach(grp.entries) { entry in
+                HStack(spacing: 10) {
+                    Text(entry.label)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    comboChip(entry.spec)
+                    Button(IadenteL10n.t("编辑", "Edit")) {
+                        editorTarget = EditorTarget(entry: entry)
+                    }
+                    .controlSize(.small)
+                    Button(IadenteL10n.t("删除", "Delete")) { deleteEntry(entry) }
+                        .controlSize(.small)
+                }
+                IadenteRowDivider()
             }
         }
     }
@@ -499,9 +540,26 @@ struct CheatSheetManagerView: View {
         let spec: HotkeySpec
     }
 
+    /// 自定义条目按 `group` 聚合后的一个分组（一个软件一组）。
+    private struct CustomGroup: Identifiable {
+        /// 显示名（空分组名回落到本地化「自定义」）。同时用作 ForEach 的 id，
+        /// 因为聚合后每个显示名唯一。
+        let id: String
+        /// 实际存进 config 的 group 值（空分组名为 ""），从本组「+加一条」时用它预填。
+        let rawGroup: String
+        let displayName: String
+        var entries: [CheatSheetEntry]
+    }
+
     private struct EditorTarget: Identifiable {
         let entry: CheatSheetEntry?
-        var id: String { entry?.id.uuidString ?? "new" }
+        /// 从某分组点「+ 加一条」时带上该分组名，省去手动重输软件名。
+        let presetGroup: String
+        init(entry: CheatSheetEntry? = nil, presetGroup: String = "") {
+            self.entry = entry
+            self.presetGroup = presetGroup
+        }
+        var id: String { entry?.id.uuidString ?? "new:\(presetGroup)" }
     }
 }
 
@@ -530,6 +588,8 @@ struct CheatSheetManageButton: View {
 private struct CheatSheetEntryEditor: View {
     let existing: [CheatSheetEntry]
     let editing: CheatSheetEntry?
+    /// 新建条目时的预设分组名（从某分组点「+ 加一条」带下来）；编辑时忽略。
+    let presetGroup: String
     let onSave: (String, String, HotkeySpec) -> Void
     let onCancel: () -> Void
 
@@ -537,9 +597,22 @@ private struct CheatSheetEntryEditor: View {
     @State private var label: String = ""
     @State private var spec: HotkeySpec? = nil
     @State private var capturing = false
-    @State private var liveFlags: UInt32 = 0
-    @State private var message: String = ""
-    @State private var monitor: Any? = nil
+    /// 录制期间用全局 head-insert tap 吞掉键盘事件（见 `HotkeyCaptureEngine`），
+    /// 避免其它 App 的全局快捷键抢先触发。liveFlags / message 由它持有。
+    @StateObject private var engine = HotkeyCaptureEngine()
+
+    /// 预填：编辑时取原条目；新建时取预设分组名（没有就空）。
+    init(existing: [CheatSheetEntry], editing: CheatSheetEntry?, presetGroup: String = "",
+         onSave: @escaping (String, String, HotkeySpec) -> Void, onCancel: @escaping () -> Void) {
+        self.existing = existing
+        self.editing = editing
+        self.presetGroup = presetGroup
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _group = State(initialValue: editing?.group ?? presetGroup)
+        _label = State(initialValue: editing?.label ?? "")
+        _spec = State(initialValue: editing?.spec)
+    }
 
     private var colors: [Color] { IadenteTheme.generalColors }
 
@@ -566,7 +639,7 @@ private struct CheatSheetEntryEditor: View {
                         }
                         .font(.system(size: 12, weight: .bold, design: .monospaced))
                     } else if capturing {
-                        Text(modifierSymbols(liveFlags) + (liveFlags == 0 ? "…" : " + ?"))
+                        Text(modifierSymbols(engine.liveFlags) + (engine.liveFlags == 0 ? "…" : " + ?"))
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
                     } else {
@@ -581,10 +654,10 @@ private struct CheatSheetEntryEditor: View {
                     .controlSize(.small)
                     .buttonStyle(IadenteActionButtonStyle(colors: colors))
                 }
-                if !message.isEmpty {
-                    Text(message)
+                if !engine.message.isEmpty {
+                    Text(engine.message)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(IadenteTheme.amber)
+                        .foregroundStyle(engine.isError ? IadenteTheme.amber : .secondary)
                 }
             }
 
@@ -603,7 +676,6 @@ private struct CheatSheetEntryEditor: View {
         }
         .padding(18)
         .frame(width: 380)
-        .onAppear(perform: prefill)
         .onDisappear(perform: stopCapture)
     }
 
@@ -616,51 +688,31 @@ private struct CheatSheetEntryEditor: View {
         }
     }
 
-    private func prefill() {
-        guard let editing else { return }
-        group = editing.group
-        label = editing.label
-        spec = editing.spec
-    }
-
     // MARK: - 组合键捕获
 
     private func startCapture() {
-        message = ""
-        liveFlags = 0
         spec = nil
         capturing = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
-            if event.type == .flagsChanged {
-                liveFlags = UInt32(event.modifierFlags.rawValue) & RELEVANT_MODS
-                return nil
-            }
-            if event.keyCode == 53 { stopCapture(); return nil }
-            let flags = UInt32(event.modifierFlags.rawValue) & RELEVANT_MODS
-            guard flags != 0 else {
-                message = IadenteL10n.t("至少要包含一个修饰键（⌃ ⌥ ⇧ ⌘）",
-                                        "Must include at least one modifier (⌃ ⌥ ⇧ ⌘)")
-                stopCapture()
-                return nil
-            }
-            let captured = HotkeySpec(keyCode: event.keyCode, flags: flags)
-            if let clash = existing.first(where: { $0.id != editing?.id && $0.spec == captured }) {
-                message = IadenteL10n.t(
+        engine.onCommit = { captured in
+            self.spec = captured
+        }
+        engine.onStop = {
+            self.capturing = false
+        }
+        engine.shouldReject = { s in
+            if let clash = self.existing.first(where: { $0.id != self.editing?.id && $0.spec == s }) {
+                return IadenteL10n.t(
                     "已记录过「\(clash.label)」，换一个组合吧",
                     "Already recorded for \(clash.label); pick another combo")
-                stopCapture()
-                return nil
             }
-            spec = captured
-            stopCapture()
             return nil
         }
+        engine.start()
     }
 
     private func stopCapture() {
-        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        engine.stop()
         capturing = false
-        liveFlags = 0
     }
 }
 
