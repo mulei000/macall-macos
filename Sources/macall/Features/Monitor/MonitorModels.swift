@@ -122,7 +122,12 @@ enum MonitorModels {
         result.cycleCount = health.cycleCount
         result.designCapacity = health.designCapacity
         result.maxCapacity = health.maxCapacity
-        if health.designCapacity > 0, health.maxCapacity > 0 {
+        // 健康度优先用系统自己报告的值（与「系统设置 → 电池健康 / ⌥点菜单栏电池」一致）。
+        // Apple Silicon 上 AppleRawMaxCapacity/DesignCapacity 的比值系统性偏低
+        // （实测本机 4332/4629=94%，而系统显示 100%），因此只在系统值取不到时才回退旧算法。
+        if health.systemHealthPercent > 0 {
+            result.healthPercent = min(100, health.systemHealthPercent)
+        } else if health.designCapacity > 0, health.maxCapacity > 0 {
             result.healthPercent = min(
                 100,
                 Int((Double(health.maxCapacity) / Double(health.designCapacity) * 100).rounded())
@@ -131,19 +136,19 @@ enum MonitorModels {
         return result
     }
 
-    // MARK: 电池健康深度（循环次数 / 设计容量 / 当前满充容量）
+    // MARK: 电池健康深度（循环次数 / 设计容量 / 当前满充容量 / 系统健康度）
 
-    /// 单次开机内不变的电池健康读数，缓存避免每 2 秒 spawn `ioreg`。
+    /// 单次开机内不变的电池健康读数，缓存避免每 2 秒 spawn 外部进程。
     private static var cachedBatteryHealth: (
-        cycleCount: Int, designCapacity: Int, maxCapacity: Int
+        cycleCount: Int, designCapacity: Int, maxCapacity: Int, systemHealthPercent: Int
     )?
 
-    /// 从 `ioreg -rn AppleSmartBattery` 解析循环次数、设计容量与当前满充容量。
-    /// 这些值在 IOPowerSource blob 中往往缺失（尤其 Apple Silicon / 新系统），
-    /// 而 ioreg 始终可靠暴露 `CycleCount` / `DesignCapacity` / `AppleRawMaxCapacity`。
-    /// 全程无需特权 Helper。
+    /// 电池健康读数。健康度取自 `system_profiler SPPowerDataType -json` 的
+    /// `sppower_battery_health_maximum_capacity`（"100%"），与系统显示 1:1 一致；
+    /// 循环次数 / 容量仍取自 `ioreg -rn AppleSmartBattery`。二者均无需特权 Helper，
+    /// 且单次开机内基本不变，故合并缓存一次。
     static func readBatteryHealth() -> (
-        cycleCount: Int, designCapacity: Int, maxCapacity: Int
+        cycleCount: Int, designCapacity: Int, maxCapacity: Int, systemHealthPercent: Int
     ) {
         if let cached = cachedBatteryHealth { return cached }
 
@@ -162,8 +167,9 @@ enum MonitorModels {
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             guard let text = String(data: data, encoding: .utf8) else {
-                cachedBatteryHealth = (0, 0, 0)
-                return (0, 0, 0)
+                let fallback = readSystemBatteryHealthPercent()
+                cachedBatteryHealth = (0, 0, 0, fallback)
+                return (0, 0, 0, fallback)
             }
             // ioreg 每行形如 `"CycleCount" = 26` / `"DesignCapacity" = 4629` /
             // `"AppleRawMaxCapacity" = 4563`，用正则抓取首个整数值即可。
@@ -171,12 +177,47 @@ enum MonitorModels {
             designCapacity = intAfterKey("DesignCapacity", in: text)
             maxCapacity = intAfterKey("AppleRawMaxCapacity", in: text)
         } catch {
-            cachedBatteryHealth = (0, 0, 0)
-            return (0, 0, 0)
+            let fallback = readSystemBatteryHealthPercent()
+            cachedBatteryHealth = (0, 0, 0, fallback)
+            return (0, 0, 0, fallback)
         }
 
-        cachedBatteryHealth = (cycleCount, designCapacity, maxCapacity)
-        return (cycleCount, designCapacity, maxCapacity)
+        let systemHealthPercent = readSystemBatteryHealthPercent()
+        cachedBatteryHealth = (cycleCount, designCapacity, maxCapacity, systemHealthPercent)
+        return (cycleCount, designCapacity, maxCapacity, systemHealthPercent)
+    }
+
+    /// 从 `system_profiler SPPowerDataType -json` 读取系统显示的电池「最大容量」百分比。
+    /// JSON 结构：`{"SPPowerDataType":[{"sppower_battery_health_info":
+    /// {"sppower_battery_health_maximum_capacity":"100%"}, ...}, ...]}`。
+    /// 返回 0 表示读取失败（调用方回退到 ioreg 比值算法）。
+    private static func readSystemBatteryHealthPercent() -> Int {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
+        process.arguments = ["SPPowerDataType", "-json"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let items = json["SPPowerDataType"] as? [[String: Any]]
+            else { return 0 }
+            for item in items {
+                guard let health = item["sppower_battery_health_info"] as? [String: Any],
+                      let text = health["sppower_battery_health_maximum_capacity"] as? String
+                else { continue }
+                // "100%" → 100；容忍空格与百分号缺失。
+                let digits = text.filter { $0.isNumber }
+                guard let value = Int(digits) else { continue }
+                return min(100, value)
+            }
+        } catch {
+            return 0
+        }
+        return 0
     }
 
     /// 抓取 `"<key>" = <int>` 形式的值（取该行等号后的首个整数）。
