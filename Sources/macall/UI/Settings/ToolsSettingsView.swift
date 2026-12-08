@@ -11,6 +11,9 @@ struct ToolsSettingsView: View {
             // 工具箱：独立状态栏图标 + 面板内工具的顺序与显隐。
             ToolboxManagerCard()
 
+            // 文件中转站：总开关 + 暂存清单数量 + 清空。
+            FileStagingSettingsCard()
+
             // 清洁模式：总开关 + 快捷键 + 自动熄屏 + 自动解锁倒计时。
             FeatureModuleCard(model: model, featureID: "keyboardclean") {
                 CleanCountdownRow()
@@ -243,6 +246,59 @@ private struct ToolboxManagerCard: View {
             h.append(tool)
         }
         hidden = h
+    }
+}
+
+// MARK: - 文件中转站
+
+/// 中转站开关与暂存清单管理。开关只控制状态栏 overlay 是否挂载，
+/// 暂存清单独立持久化，关闭功能不会丢失已暂存的文件。
+private struct FileStagingSettingsCard: View {
+    @Default(.fileStagingEnabled) private var enabled
+    @State private var count: Int = FileStagingStore.shared.entries.count
+
+    var body: some View {
+        IadenteCard(
+            IadenteL10n.t("文件中转站", "File Staging"),
+            subtitle: IadenteL10n.t(
+                "把文件拖到状态栏 macall 图标暂存；悬停时显示清单，再拖到目标文件夹才真正移动。关闭开关不会清空清单。",
+                "Drop files on the macall status icon to stage them. Hover to see the list, then drag to a folder to actually move them. Turning this off keeps the list."),
+            icon: "tray.full",
+            colors: IadenteTheme.aboutColors,
+            trailing: {
+                Toggle("", isOn: $enabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(IadenteTheme.aboutColors.first ?? IadenteTheme.jade)
+            },
+            content: {
+                IadenteControlRow(
+                    IadenteL10n.t("暂存清单", "Staged files"),
+                    subtitle: IadenteL10n.t(
+                        count == 0
+                            ? "当前没有暂存文件。"
+                            : "当前暂存 \(count) 个文件，重启后仍保留。",
+                        count == 0
+                            ? "Nothing staged right now."
+                            : "\(count) files staged, kept across restarts."),
+                    icon: "folder.badge.gearshape",
+                    colors: IadenteTheme.aboutColors
+                ) {
+                    Button(IadenteL10n.t("清空", "Clear")) {
+                        FileStagingStore.shared.clear()
+                        count = FileStagingStore.shared.entries.count
+                    }
+                    .controlSize(.small)
+                    .disabled(count == 0)
+                    .buttonStyle(IadenteActionButtonStyle(colors: IadenteTheme.aboutColors))
+                }
+            }
+        )
+        .onAppear { count = FileStagingStore.shared.entries.count }
+        .onReceive(FileStagingStore.shared.changes) { _ in
+            count = FileStagingStore.shared.entries.count
+        }
     }
 }
 

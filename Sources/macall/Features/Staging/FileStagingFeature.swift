@@ -151,6 +151,8 @@ final class FileStagingStatusOverlay: NSView {
     var onHoverEnter: (() -> Void)?
     var onHoverExit: (() -> Void)?
     var onClick: (() -> Void)?
+    /// 状态栏宽度变化（设置改动读数显隐时）回调，用于让已显示的浮层重新定位。
+    var onFrameChanged: (() -> Void)?
     /// 点击透传：直接执行 statusBar button 的 target/action。
     /// 不能转发给 NSControl.mouseDown——实测那样不会触发 action（见独立验证）。
     weak var clickTarget: NSStatusBarButton?
@@ -165,6 +167,15 @@ final class FileStagingStatusOverlay: NSView {
         registerForDraggedTypes([.fileURL])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 状态栏内容会随设置变化（显示哪些读数、读数位数），button 宽度随之改变。
+    /// autoresizingMask 让 overlay 跟随新 frame，但 trackingArea 不会自动跟着重算——
+    /// 必须显式重建，否则悬停热区停留在旧宽度，出现「悬停没反应」或「空白区误触发」。
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateTrackingAreas()
+        onFrameChanged?()
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -460,13 +471,48 @@ final class FileStagingManager {
     private var panel: FileStagingPanel?
     private var hideWork: DispatchWorkItem?
     private var cancellable: AnyCancellable?
+    /// 记住当前挂载的 button（弱引用），供设置开关重新打开时复用。
+    private weak var attachedButton: NSStatusBarButton?
 
-    /// 在 StatusBarManager 挂好 button 后调用。overlay 用 constraints 铺满 button，
-    /// 与已有的 SwiftUI hostingView 共存；不拦 mouseDown，点击照常走原 action。
+    private init() {
+        startEnabledObservation()
+    }
+
+    /// 小工具页开关：关闭时只摘掉状态栏 overlay 与浮层，暂存清单原样保留；
+    /// 重新打开时复用同一个 button 立即挂回。图标显隐切换由 StatusBarManager 重新调 attach。
+    private func startEnabledObservation() {
+        Task { [weak self] in
+            for await _ in Defaults.updates(.fileStagingEnabled, initial: false) {
+                guard let self else { return }
+                if Defaults[.fileStagingEnabled] {
+                    if let button = self.attachedButton, button.superview != nil {
+                        self.attach(to: button)
+                    }
+                } else {
+                    self.detach()
+                }
+            }
+        }
+    }
+
+    func detach() {
+        overlay?.removeFromSuperview()
+        overlay = nil
+        hidePanel()
+        Log.info("[filestaging] 开关关闭，已摘除状态栏 overlay（暂存清单保留）")
+    }
+
+    /// 在 StatusBarManager 挂好 button 后调用。overlay 用 autoresizingMask 跟随 button，
+    /// 与已有的 SwiftUI hostingView 共存；点击透传给原 action。
     ///
     /// 图标显隐切换时系统会换掉 button 实例，故不能只挂一次——每次检查 superview
     /// 是否仍是目标 button，不是就重新挂载（旧 overlay 随旧 button 自然释放）。
     func attach(to button: NSStatusBarButton) {
+        attachedButton = button
+        guard Defaults[.fileStagingEnabled] else {
+            detach()
+            return
+        }
         if let existing = overlay, existing.superview === button { return }
         if cancellable == nil {
             cancellable = FileStagingStore.shared.changes.sink { [weak self] in
@@ -475,7 +521,12 @@ final class FileStagingManager {
         }
 
         let view = FileStagingStatusOverlay(frame: button.bounds)
-        view.translatesAutoresizingMaskIntoConstraints = false
+        // 关键：绝不用 Auto Layout constraints 挂到 statusBar button 上。
+        // button 的宽度由 SwiftUI 的 GeometryReader → applyStatusItemWidth 回传链路控制，
+        // 再加一层铺满的 constraints 会干扰宽度求解，导致 item 卡在保底宽度、
+        // 内容溢出盖住相邻 App（如微信）的状态栏图标。用 autoresizingMask 跟随即可，
+        // 不参与 Auto Layout。
+        view.autoresizingMask = [.width, .height]
         view.clickTarget = button
         view.onDrop = { [weak self, weak view] urls in
             FileStagingStore.shared.add(urls)
@@ -488,17 +539,22 @@ final class FileStagingManager {
         view.onHoverEnter = { [weak self] in self?.show(anchor: button) }
         view.onHoverExit = { [weak self] in self?.scheduleHide() }
         view.onClick = { [weak self] in self?.hidePanel() }
+        // 状态栏内容/宽度随设置变化时，浮层若正开着就跟着重新定位，避免飘离图标。
+        view.onFrameChanged = { [weak self, weak button] in
+            guard let self, let button, self.panel?.isVisible == true else { return }
+            let height = self.panel?.stageContentView.requiredHeight ?? 120
+            self.panel?.setFrame(self.panelFrame(anchor: button, height: height), display: true)
+        }
         button.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: button.topAnchor),
-            view.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            view.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-        ])
         // 保险：不依赖系统自动调用 updateTrackingAreas（状态栏窗口里未必可靠）。
         view.updateTrackingAreas()
         overlay = view
         Log.info("[filestaging] 已挂载，trackingAreas=\(view.trackingAreas.count)，button=\(button.frame)，当前暂存 \(FileStagingStore.shared.entries.count) 项")
+        // 诊断：SwiftUI 宽度回传是异步的，延迟打印稳定后的 button 宽度。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak button] in
+            guard let button else { return }
+            Log.info("[filestaging] 稳定后 button 宽度=\(button.frame.width)")
+        }
     }
 
     private func ensurePanel() -> FileStagingPanel {

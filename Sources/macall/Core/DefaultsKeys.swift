@@ -509,6 +509,8 @@ extension Defaults.Keys {
         "toolboxOrder", default: ToolboxTool.allCases)
     static let toolboxHidden = Key<[ToolboxTool]>(
         "toolboxHidden", default: [])
+    // 文件中转站总开关（小工具页）。关闭只摘除状态栏 overlay，暂存清单原样保留。
+    static let fileStagingEnabled = Key<Bool>("fileStagingEnabled", default: true)
     // 键盘清洁：自动退出倒计时（秒）
     static let cleanCountdownSeconds = Key<Int>("cleanCountdownSeconds", default: 60)
     // 清洁模式：进入时是否自动熄屏（黑屏看灰尘），默认开
