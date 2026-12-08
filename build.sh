@@ -12,7 +12,7 @@ RESOURCES="$APP_PATH/Contents/Resources"
 DESKTOP="$HOME/Desktop"
 
 APP_VERSION_NUM="0.5.0"
-APP_BUILD=155
+APP_BUILD=156
 
 # 优先使用 WorkBuddy 管理的 Swift 工具链，否则回退到系统 swiftc。
 SWIFT_BIN="swiftc"
@@ -27,8 +27,18 @@ echo "==> 编译 ObjC 异常桥 (clang)…"
 clang -target arm64-apple-macosx15.0 -c Sources/macall/SMC/ExceptionCatcher.m \
     -o build/ExceptionCatcher.o -framework Foundation
 
+# Swift 6.4 起 swiftc 不再把直接传入的 .c 源文件交给 clang，
+# 而是原样丢给链接器 → "ld: unknown file type in smc.c"。改为先用 clang 编译成 .o。
+echo "==> 编译 SMC C 源 (clang)…"
+clang -target arm64-apple-macosx15.0 -c Sources/macall/SMC/smc.c \
+    -I Sources/macall/SMC -o build/smc.o
+
 echo "==> 编译主程序源文件 (swiftc)…"
-"$SWIFT_BIN" -Osize -wmo -Xlinker -dead_strip \
+# -disable-sandbox：禁用 swiftc 为宏插件启动的内层 sandbox-exec。
+# 嵌套沙箱环境下（如 WorkBuddy 沙箱）内层 sandbox_apply 会失败，
+# 导致 swift-plugin-server "produced malformed response"，@State/@Observable
+# 全部展开失败（实测 1032 个 error 全为级联）。仅影响宏执行隔离，不改变产物行为。
+"$SWIFT_BIN" -disable-sandbox -Osize -wmo -Xlinker -dead_strip \
     -target arm64-apple-macosx15.0 \
     -framework AppKit -framework SwiftUI -framework IOKit \
     -framework ApplicationServices -framework Carbon -framework CoreGraphics \
@@ -41,7 +51,7 @@ echo "==> 编译主程序源文件 (swiftc)…"
     -o "$BIN" \
     $(find Sources/Defaults -name '*.swift') \
     $(find Sources/macall -name '*.swift') \
-    $(find Sources/macall/SMC -name '*.c') \
+    build/smc.o \
     build/ExceptionCatcher.o
 cp -f "Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 

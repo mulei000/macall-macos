@@ -19,35 +19,57 @@ error: external macro implementation type 'SwiftUIMacros.StateMacro' could not b
 随后级联出 `value of type 'ViewStorage<Value>' has no member '_valueBox'`、
 `cannot assign to property: 'self' is immutable` 等次级错误。
 
-### 判据（30 秒确认是不是这个坑）
+### 真正的根因（2026-12-08 定位）
+**沙箱嵌套冲突**：`swiftc` 会为宏插件再启动一层 `sandbox-exec`；在已经沙箱化的环境里
+内层 `sandbox_apply` 被拒 → `swift-plugin-server` 起不来 → 所有宏展开失败。
+日志第一行就是铁证：
+
+```
+sandbox-exec: sandbox_apply: Operation not permitted
+```
+
+这**不是** Xcode 装坏了，也**不是**代码问题。放开外层沙箱也没用（内层仍会失败）。
+
+### 判据（30 秒确认）
 ```bash
 bash build.sh > /tmp/build.log 2>&1; echo "EXIT=$?"
 grep -c "error:" /tmp/build.log                    # 典型 1032
-grep -c "malformed response" /tmp/build.log        # 典型 730
+grep -m1 "sandbox_apply" /tmp/build.log             # 有这行 = 坐实沙箱嵌套
 grep -n "你改的文件.swift.*error:" /tmp/build.log  # 无输出 = 改动文件零错误
-grep "error:" /tmp/build.log | grep -oE '^[^:]+' | sort | uniq -c | sort -rn | head -8
 ```
 
-**确认条件**：错误数上千、`malformed response` 大量存在、**且自己改的文件不在错误列表里**。
-满足即环境故障，不是代码问题。
+最小复现（不用跑全项目）：
+```bash
+printf 'import SwiftUI\nstruct M:View{@State var v=0; var body:some View{Text("x")}}\n' > /tmp/m.swift
+xcrun swiftc -target arm64-apple-macosx15.0 -typecheck -framework SwiftUI /tmp/m.swift 2>&1 | head -3
+xcrun swiftc -disable-sandbox -target arm64-apple-macosx15.0 -typecheck -framework SwiftUI /tmp/m.swift
+# 第一条报 malformed response，第二条退出码 0 → 根因确定
+```
 
 ### 处置
-1. **别改代码**。这些错误是宏展开服务垮掉的级联，改什么都会被淹掉，只会引入真 bug。
-2. 放开沙箱重试一次（`dangerouslyDisableSandbox`）确认——若错误数仍是 1032，坐实环境故障。
-3. 语法自检兜底：`xcrun swiftc -parse <改动文件>.swift`，退出码 0 即可证明改动本身语法正确。
-4. 需要独立验证某段逻辑时，把该逻辑摘成最小可编译脚本单独跑：
-   ```bash
-   cat > /tmp/test.swift <<'EOF'
-   // 只放待验证的函数 + 一个带 assert 的调用
-   EOF
-   xcrun swiftc -o /tmp/test /tmp/test.swift && /tmp/test
-   ```
-5. 把构建交回用户本地终端：`bash build.sh > /tmp/build.log 2>&1; echo $?`，退出码 0 才算成功。
+`build.sh` 里给 `swiftc` 加 **`-disable-sandbox`**（已修复，见脚本注释）：
+
+```bash
+"$SWIFT_BIN" -disable-sandbox -Osize -wmo -Xlinker -dead_strip \
+```
+
+只禁用编译器对宏插件的内层隔离，不改变产物行为；Apple 官方宏可安全使用。
+
+### 连环坑：修好宏之后链接失败 `ld: unknown file type in 'smc.c'`
+Swift 6.4 起 `swiftc` 不再把直接传入的 `.c` 源文件交给 clang，而是原样丢给链接器。
+此前被宏错误掩盖，修好宏才暴露。修法：先用 clang 编成 `.o` 再传给 swiftc：
+
+```bash
+clang -target arm64-apple-macosx15.0 -c Sources/macall/SMC/smc.c \
+    -I Sources/macall/SMC -o build/smc.o
+# swiftc 参数里把 $(find ... -name '*.c') 换成 build/smc.o
+```
 
 ### 教训
-- **判据是错误数和 `malformed response`，不是退出码**。退出码 1 只说明失败，不说明原因。
-- `bash build.sh | tail` 会吞掉退出码（管道取尾段），永远用 `> log 2>&1; echo $?`。
-- 沙箱内外都失败 = Xcode 环境问题，别在代码里找。
+- **判据是 `sandbox_apply` 那一行，不是错误数**。错误数上千只是"宏全挂了"的结果。
+- **别把可修的环境故障误判成"只能用户本地构建"**——先做最小复现再下结论。
+- `bash build.sh | tail` 会吞掉退出码，永远用 `> log 2>&1; echo $?`。
+- 一次构建可能叠着多个坑：修掉第一个之后要重新看错误列表，别停在上一个结论。
 
 ---
 

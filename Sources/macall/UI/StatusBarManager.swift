@@ -398,6 +398,10 @@ final class StatusBarManager: NSObject {
             hostingView.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: 0),
         ])
 
+        // 文件中转站：往状态栏 button 挂一层透明 overlay，接收文件拖入 + 悬停提示。
+        // 与上面的 SwiftUI hostingView 共存，不拦鼠标点击，原弹菜单行为不变。
+        FileStagingManager.shared.attach(to: button)
+
         // 关键修复：挂载完成后解除 `isSettingUpHosting` 锁，允许以后（重新显示图标时）
         // 再次进入本函数、把内容挂到可能已换新的 button 上；并标记已挂载。
         hostingMounted = true
