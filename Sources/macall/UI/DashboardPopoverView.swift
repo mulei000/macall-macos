@@ -350,17 +350,16 @@ struct DashboardPopoverView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 3)
-                } else if viewModel.topEnergyApps.isEmpty {
-                    Text(IadenteL10n.t("当前没有检测到明显耗电的前台应用"))
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 3)
                 } else {
+                    // 无耗电 App 时 topEnergyApps 为空：下面的 ForEach 三次都会命中
+                    // index >= apps.count，渲染 3 个等高透明占位行，卡片保持与有 App 时
+                    // 完全一致的高度（分隔线 + 查看全部按钮也照常显示），避免空态卡片缩水。
                     let apps = Array(viewModel.topEnergyApps.prefix(3))
                     let maximum = max(
                         apps.map(\.cpuUsage).max() ?? 1,
                         1
                     )
+                    // apps 为空时 maximum = 1，占位行不使用进度条，安全。
                     ForEach(0..<3, id: \.self) { index in
                         if index < apps.count {
                             EnergyAppRow(
