@@ -7,6 +7,12 @@ extension Notification.Name {
     /// 全局快捷键命中后、覆盖层浮窗（`NSApp.activate`）可能触发 `applicationShouldHandleReopen`
     /// 误把设置页打开。命中时广播此通知，让 AppDelegate 在随后极短时间内忽略该 reopen。
     static let hotkeyActivation = Notification.Name("com.macall.app.hotkeyActivation")
+    /// DockToggleFeature 接管了这次 Dock 点击（反转了某 App）后广播，
+    /// AppDelegate 据此在极短时间内忽略系统的 reopen 回调，避免「最小化后又被 reopen 恢复」。
+    static let dockToggleHandled = Notification.Name("com.macall.dockToggleHandled")
+    /// 系统通过 reopen 恢复了 macall 窗口（点 Dock 图标）后广播，
+    /// DockToggleFeature 据此清掉「已最小化」记账，避免下次反转空转一次。
+    static let windowRestoredByReopen = Notification.Name("com.macall.windowRestoredByReopen")
     /// 运行时切换某功能总开关（FeatureRegistry.setEnabled）后广播。
     /// userInfo: ["id": String, "enabled": Bool]
     static let featureEnabledChanged = Notification.Name("com.macall.featureEnabledChanged")
@@ -51,7 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: .hotkeyActivation, object: nil, queue: .main
         ) { [weak self] _ in
-            self?.suppressReopenUntil = Date().addingTimeInterval(0.6)
+            MainActor.assumeIsolated { self?.suppressReopenUntil = Date().addingTimeInterval(0.6) }
+        }
+        // DockToggleFeature 接管了点击（已最小化 / 已隐藏某 App），此时系统的 reopen
+        // 回调不能再去恢复窗口，否则反转会立刻被抵消，表现为「点了没反应」。
+        NotificationCenter.default.addObserver(
+            forName: .dockToggleHandled, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.suppressReopenUntil = Date().addingTimeInterval(0.6) }
         }
 
         // 构建功能容器。保留 MonitorFeature 实例以驱动菜单栏与仪表盘。
@@ -108,6 +121,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 自适应宽度、弹窗自适应高度、激活后定位等做法），仅做框架接入。
         let menuVM = MenuViewModel(monitor: monitor.monitor)
         settingsWindowController = SettingsWindowController(model: settingsModel)
+        // 关闭窗口会把 Dock 图标临时收起；任何路径再次打开设置时都要把它恢复出来。
+        settingsWindowController.onWillShow = { [weak self] in
+            self?.dockIconSuppressed = false
+            self?.applyActivationPolicy()
+        }
+        // 关闭（红灯 / ⌘W）：关界面、不退出 App，Dock 图标临时收起。
+        settingsWindowController.onWillClose = { [weak self] in
+            guard let self else { return }
+            self.dockIconSuppressed = true
+            self.applyActivationPolicy()
+            Log.info("[dock] 设置窗口关闭：Dock 图标收起，App 继续在菜单栏运行")
+        }
+        // 最小化（黄灯 / ⌘M）：Dock 图标保留，点 Dock 图标可恢复窗口。
+        settingsWindowController.onDidMiniaturize = { [weak self] in
+            guard let self else { return }
+            self.dockIconSuppressed = false
+            self.applyActivationPolicy()
+            Log.info("[dock] 设置窗口最小化：Dock 图标保留")
+        }
         statusBarManager = StatusBarManager(
             viewModel: menuVM,
             settingsWindowController: settingsWindowController,
@@ -118,19 +150,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         applyActivationPolicy()
         observeDockIconPreference()
-
-        // 设置窗口被用户用红绿灯关掉时，同步 Dock 开关标记，保证下次点 Dock 能重新打开
-        // （否则 dockWindowOpen 仍是 true，第一次点击会误判为「隐藏」而不打开）。
-        NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let w = note.object as? NSWindow, w === self.settingsWindowController?.window {
-                    self.dockWindowOpen = false
-                }
-            }
-        }
 
         Log.startup("macall 启动 — 版本 \(AppVersion.display) (build \(AppVersion.build))")
         Log.info("[permission] 辅助功能=\(Permissions.isAccessibilityWorking()) 输入监控=\(Permissions.inputMonitoringGranted) 屏幕录制=\(Permissions.isScreenRecordingTrusted())")
@@ -201,9 +220,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     //      —— AppKit 需要一次激活来完成 UI 元素注册。
     //   2. 切回 `.accessory` 时若本 App 正在最前台，菜单栏会残留我们的菜单，
     //      所以要主动把前台让出去。
+    //
+    // 「关闭设置窗口」会临时把图标收起（dockIconSuppressed），但偏好本身不变；
+    // 再次打开设置 / 切换偏好开关即可恢复。最小化不收起图标。
 
     private func applyActivationPolicy() {
-        let wantDock = Defaults[.showDockIcon]
+        let wantDock = Defaults[.showDockIcon] && !dockIconSuppressed
         let target: NSApplication.ActivationPolicy = wantDock ? .regular : .accessory
         guard NSApp.activationPolicy() != target else { return }
         NSApp.setActivationPolicy(target)
@@ -218,6 +240,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func observeDockIconPreference() {
         Task { [weak self] in
             for await _ in Defaults.updates(.showDockIcon, initial: false) {
+                // 用户主动动开关 = 明确意图，撤销「关闭窗口时的临时收起」。
+                self?.dockIconSuppressed = false
                 self?.applyActivationPolicy()
             }
         }
@@ -241,9 +265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(
-            withTitle: IadenteL10n.t("隐藏 macall", "Hide macall"),
-            action: Selector(("hide:")), keyEquivalent: "h")
+        let hideItem = NSMenuItem(
+            title: IadenteL10n.t("隐藏 macall", "Hide macall"),
+            action: #selector(hideApp), keyEquivalent: "h")
+        hideItem.target = self
+        appMenu.addItem(hideItem)
         appMenu.addItem(
             withTitle: IadenteL10n.t("退出 macall", "Quit macall"),
             action: Selector(("terminate:")), keyEquivalent: "q")
@@ -272,7 +298,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
+        // 窗口菜单：让「关闭 / 最小化」与红绿灯按钮走完全相同的代码路径，
+        // 并且 ⌘W / ⌘M 在设置窗口里可直接操作。
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: IadenteL10n.t("窗口", "Window"))
+        let closeItem = NSMenuItem(
+            title: IadenteL10n.t("关闭窗口", "Close Window"),
+            action: #selector(closeSettingsWindow), keyEquivalent: "w")
+        closeItem.target = self
+        windowMenu.addItem(closeItem)
+        let minimizeItem = NSMenuItem(
+            title: IadenteL10n.t("最小化", "Minimize"),
+            action: #selector(minimizeSettingsWindow), keyEquivalent: "m")
+        minimizeItem.target = self
+        windowMenu.addItem(minimizeItem)
+        windowItem.submenu = windowMenu
+        mainMenu.addItem(windowItem)
+
         NSApp.mainMenu = mainMenu
+    }
+
+    /// ⌘W / 「窗口 › 关闭窗口」：等价于点红灯，触发 windowWillClose → 收起 Dock 图标。
+    @objc private func closeSettingsWindow() {
+        guard let win = settingsWindowController?.window, win.isVisible else { return }
+        win.performClose(nil)
+    }
+
+    /// ⌘M / 「窗口 › 最小化」：等价于点黄灯，Dock 图标保留，点 Dock 可恢复。
+    @objc private func minimizeSettingsWindow() {
+        guard let win = settingsWindowController?.window, win.isVisible, !win.isMiniaturized else { return }
+        win.performMiniaturize(nil)
+    }
+
+    /// ⌘H / 「macall › 隐藏 macall」：像普通 App 一样隐藏整个 App（窗口从屏幕移除，
+    /// Dock 图标保留）。点 Dock 图标时由 applicationShouldHandleReopen 取消隐藏并恢复。
+    @objc private func hideApp() {
+        NSApp.hide(nil)
+        Log.info("[dock] ⌘H：隐藏 macall（Dock 图标保留，点图标恢复）")
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(closeSettingsWindow) ||
+            menuItem.action == #selector(minimizeSettingsWindow) {
+            return settingsWindowController?.window?.isVisible == true
+        }
+        return true
     }
 
     // MARK: - 设置窗口（由 macometer 风格的 StatusBarManager 与欢迎流程共用）
@@ -311,55 +381,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registry?.reenableAll()
     }
 
-    /// Dock 图标点击状态机。
-    ///
-    /// 用「我们自己的开关标记」代替 `window.isVisible` 来判断该开还是该关——
-    /// 因为 macOS 在点击 Dock 图标时**会先把隐藏的 App 自动解隐藏**（设置窗口
-    /// 闪现一下），紧接着才回调本方法。此时若只看 `isVisible`，永远读到 true，
-    /// 于是每次点击都走进「隐藏」分支再 `NSApp.hide` 把窗口藏回去，表现为
-    /// 「闪一下就消失」的死循环。所以这里维护 `dockWindowOpen` 作为唯一事实来源。
-    private var dockWindowOpen = false
-    /// 双触发时间防御：macOS 对同一物理点击可能连续回调本方法两次（间隔数毫秒），
-    /// 第一次已经开了/关了，第二次直接忽略，避免刚打开又被立刻关掉。
-    private var lastDockActionAt: Date?
+    /// 「关闭设置窗口」后临时收起 Dock 图标；App 本身不退出，菜单栏图标仍在。
+    /// 再次打开设置 / 用户切换「显示 Dock 图标」偏好时清除。
+    private var dockIconSuppressed = false
     /// 快捷键命中后、覆盖层 `NSApp.activate` 会触发「重新打开」；此时间窗内忽略，
     /// 避免把设置页误弹出来。真实 Dock 点击不在此窗口内。
     private var suppressReopenUntil: Date = .distantPast
 
+    /// 像普通 App 一样处理 Dock 图标点击：
+    ///   · 隐藏态（⌘H 收起）→ 取消隐藏，窗口自然回来
+    ///   · 最小化态（黄灯 / ⌘M）→ 恢复窗口
+    ///   · 正常态 → 打开设置窗口
+    /// 「已激活时的反转（最小化 / 隐藏）」仍由 DockToggleFeature 统一接管，
+    /// 这里只负责「App 处于关闭/最小化/隐藏时用图标把它叫回来」这半边。
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows _: Bool) -> Bool {
         // 覆盖层（放大镜/二维码/取色/片段…）激活 App 时触发的 reopen：直接忽略。
         if Date() < suppressReopenUntil {
             Log.info("[dock] 覆盖层激活引发的 reopen，忽略（不弹设置页）")
             return true
         }
+        // 同一次物理点击 macOS 可能回调两次；0.4s 内只处理一次，避免「开了又关」。
         let now = Date()
-        // 双触发防御：极短时间内已处理过一次本点击 → 忽略后续回调。
-        if let t = lastDockActionAt, now.timeIntervalSince(t) < 0.6 {
-            Log.info("[dock] 点击 Dock 图标：双触发去抖，忽略")
+        if let last = lastReopenAt, now.timeIntervalSince(last) < 0.4 { return true }
+        lastReopenAt = now
+
+        if sender.isHidden {
+            sender.unhide(nil)
+            NotificationCenter.default.post(name: .windowRestoredByReopen, object: nil)
+            Log.info("[dock] 点击 Dock 图标：取消隐藏，恢复设置窗口")
             return true
         }
-        lastDockActionAt = now
-
-        if dockWindowOpen {
-            // 当前是「已打开」→ 收起设置窗口。
-            // 用 `orderOut` 隐藏窗口而不是 `miniaturize`：最小化会把窗口收进 Dock，
-            // 而恢复时 `makeKeyAndOrderFront` 对最小化窗口无效，导致下次点图标「打不开」；
-            // orderOut 只是临时隐藏，窗口对象仍在，下次 showSettings 能可靠地重新置前。
-            statusBarManager?.closePanel()
-            settingsWindowController?.window?.orderOut(nil)
-            dockWindowOpen = false
-            Log.info("[dock] 点击 Dock 图标：收起设置窗口")
-        } else {
-            // 兜底：若窗口曾被最小化（旧状态残留），先恢复再置前。
-            if let win = settingsWindowController?.window, win.isMiniaturized {
-                win.deminiaturize(nil)
-            }
-            showSettings()
-            dockWindowOpen = true
-            Log.info("[dock] 点击 Dock 图标：打开设置窗口")
+        if let win = settingsWindowController?.window, win.isMiniaturized {
+            win.deminiaturize(nil)
+            NotificationCenter.default.post(name: .windowRestoredByReopen, object: nil)
+            Log.info("[dock] 点击 Dock 图标：恢复最小化的设置窗口")
+            return true
         }
+        showSettings()
+        Log.info("[dock] 点击 Dock 图标：打开设置窗口")
         return true
     }
+    private var lastReopenAt: Date?
 
     // MARK: - URL Scheme（macall:// 控制音量 / 设备）
 

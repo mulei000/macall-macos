@@ -9,6 +9,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private let model: SettingsModel
 
+    /// 设置窗口生命周期回调（由 AppDelegate 注入）。
+    /// 关闭窗口会临时把 App 切回 accessory（Dock 图标消失），从菜单栏重新打开时要切回 regular。
+    var onWillShow: (@MainActor () -> Void)?
+    var onWillClose: (@MainActor () -> Void)?
+    var onDidMiniaturize: (@MainActor () -> Void)?
+
     init(model: SettingsModel) {
         self.model = model
         super.init()
@@ -37,12 +43,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func showSettings(tab: SettingsTab = .general) {
+        // ⌘H 隐藏整个 App 后，菜单栏 / 通知 / URL 等入口也会走到这里。
+        // makeKeyAndOrderFront + activate 对「已隐藏」的 App 无效，必须先 unhide，
+        // 否则窗口出不来（只有点 Dock 图标的 reopen 路径原本会 unhide，造成入口不一致）。
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        // 窗口被重新显示，清掉 DockToggle 的「已最小化」记账，避免下次点 Dock 误判为恢复。
+        NotificationCenter.default.post(name: .windowRestoredByReopen, object: nil)
+
         let macallTab = mapTab(tab)
+        onWillShow?()
 
         // 复用已存在的窗口，只切换标签页并置前。
         if let existingWindow = window,
            let hosting = existingWindow.contentViewController as? NSHostingController<SettingsView> {
             hosting.rootView = SettingsView(model: model, initialTab: macallTab)
+            // makeKeyAndOrderFront 对「已最小化」窗口无效，必须先 deminiaturize，
+            // 否则最小化后从菜单栏 / Dock 重新打开时窗口出不来。
+            if existingWindow.isMiniaturized { existingWindow.deminiaturize(nil) }
             existingWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -99,7 +116,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
+            // 先回调，再清引用：AppDelegate 需要此时还能确认关闭的是设置窗口。
+            onWillClose?()
             window = nil
+        }
+    }
+
+    nonisolated func windowDidMiniaturize(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            onDidMiniaturize?()
         }
     }
 }

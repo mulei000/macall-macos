@@ -70,8 +70,9 @@ enum WindowList {
                   !seen.contains(wid)
             else { continue }
 
-            // Never preview the window-server / our own UI / the Dock itself.
-            if owner == "Dock" || owner == "Window Server" || owner == "macall" { continue }
+            // 只排除没有可用窗口内容的系统表面；macall 自己的设置窗口跟其他 App
+            // 一样参与 Dock 悬停预览，不再特殊过滤。
+            if owner == "Dock" || owner == "Window Server" { continue }
 
             let pidT = pid_t(pid)
             if let filterPID, pidT != filterPID { continue }

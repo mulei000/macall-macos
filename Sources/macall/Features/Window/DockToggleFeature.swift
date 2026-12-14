@@ -25,14 +25,26 @@ final class DockToggleFeature: Feature {
     /// 我们刚切换过某个 App 后，系统焦点状态（`app.isActive`）会滞后几百毫秒。
     /// 这段时间内的第二次点击会被误判为「App 仍在前台」而被再次消费（重新最小化，
     /// 或做一次被节流的激活），表现为「点了没反应，过会儿才行」。
-    /// 因此冷却期内对同一个 App 的点击直接放行给系统（由系统负责恢复它）。
+    /// 因此冷却期内对同一个 App 的点击直接吞掉（不能放行给系统，否则系统会把它又恢复）。
     private var lastTogglePID: pid_t = 0
     private var lastToggleTime = Date.distantPast
-    private let toggleCooldown: TimeInterval = 0.7
+    private let toggleCooldown: TimeInterval = 0.35
+
+    /// 记录「由本功能反转到最小化」的 App。macOS 会把最小化的窗口从 AXWindows 列表里
+    /// 移除，且部分透明 / 无边框窗口的 kAXMinimizedAttribute 读不到，单靠 AX 判断
+    /// 「是否全部最小化」会得到恒 false，导致恢复分支永远走不到（点了只能最小化、点不回来）。
+    /// 这里自己做翻转记账，并在每次 toggle 时用 AX 校正一次，兼顾用户手动最小化的情况。
+    private var minimizedByUs: Set<pid_t> = []
 
     func install(context: AppContext) {
         self.context = context
         self.enabled = context.config.isFeatureEnabled(self.id, default: enabledByDefault)
+        // 系统通过点 Dock 图标恢复了 macall 窗口 → 清掉记账，让下次点击正确走「最小化」。
+        NotificationCenter.default.addObserver(
+            forName: .windowRestoredByReopen, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.minimizedByUs.remove(ProcessInfo.processInfo.processIdentifier)
+        }
         installTap()
     }
 
@@ -94,16 +106,19 @@ final class DockToggleFeature: Feature {
         guard let app = DockDetector.appIconAt(cgPoint: cg) else {
             return Unmanaged.passRetained(event)
         }
-        // 绝不接管 macall 自己的 Dock 图标：自己的图标应该交给系统的
-        // applicationShouldHandleReopen（打开 / 隐藏设置窗口）。否则会误把设置窗口最小化，
-        // 表现为「点 Dock 闪一下就消失、唤不出主界面」。
-        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+        // 跟其他 App 完全同一套逻辑：macall 自己的 Dock 图标也参与反转。
+        // 没有可切换窗口的 App（包括刚关闭设置窗的 macall）交给系统处理，
+        // 由系统负责激活 / 打开窗口，不能吞掉点击。
+        if AX.windows(of: app)?.isEmpty ?? true {
             return Unmanaged.passRetained(event)
         }
-        // 我们刚切换过的 App，系统焦点滞后；冷却期内直接放行给系统，由它负责恢复。
+        // 冷却期内必须「吞掉」事件，绝不能放行给系统：
+        // 我们刚反转过（比如最小化），若这次点击放行，macOS Dock 会执行它自己的原生
+        // 行为——把刚最小化的窗口又恢复回来，表现为「点了没反应 / 闪一下又回去」。
+        // 吞掉则既不触发系统 reopen，也不会误恢复，双击去抖由下面的 toggleCooldown 完成。
         if app.processIdentifier == lastTogglePID,
            Date().timeIntervalSince(lastToggleTime) < toggleCooldown {
-            return Unmanaged.passRetained(event)
+            return nil
         }
         // 仅在点击的 App 确实处于激活态时才接管：最小化的 / 后台的 App 必须照常
         // 由系统恢复或带到前台，不能被我们误吞。
@@ -113,25 +128,32 @@ final class DockToggleFeature: Feature {
         // App 已激活 → 我们接管这次点击：吞掉 + 切换（最小化全部）。
         lastTogglePID = app.processIdentifier
         lastToggleTime = Date()
+        // 告知 AppDelegate：这次 Dock 点击由我们接管了，随后的 reopen 回调不要再把
+        // 刚最小化的窗口又恢复回来。
+        NotificationCenter.default.post(name: .dockToggleHandled, object: nil)
         let target = app
         DispatchQueue.main.async { [weak self] in self?.toggle(app: target) }
         return nil
     }
 
     private func toggle(app: NSRunningApplication) {
+        let pid = app.processIdentifier
         switch behavior {
         case .minimize:
+            // 用记账翻转，而不是问 AX「还有没有可见窗口」——最小化的窗口会从 AXWindows
+            // 列表消失，读不到，导致状态永远停在「有可见窗口 → 再最小化」。
+            let shouldMinimize = !minimizedByUs.contains(pid)
             guard let windows = AX.windows(of: app), !windows.isEmpty else { return }
-            let anyVisible = windows.contains { !AX.isMinimized($0) }
-            // 有可见窗口 → 全部最小化；否则全部恢复。
-            let minimize = anyVisible
             for w in windows {
-                AX.setMinimized(w, minimize)
+                AX.setMinimized(w, shouldMinimize)
             }
-            if !minimize {
+            if shouldMinimize {
+                minimizedByUs.insert(pid)
+            } else {
+                minimizedByUs.remove(pid)
                 app.activate() // 恢复后带回焦点
             }
-            Log.info("[docktoggle] \(app.localizedName ?? "?") -> \(minimize ? "最小化" : "恢复")")
+            Log.info("[docktoggle] \(app.localizedName ?? "?") -> \(shouldMinimize ? "最小化" : "恢复")")
         case .hideApp:
             if app.isHidden {
                 app.activate()
@@ -145,6 +167,8 @@ final class DockToggleFeature: Feature {
 
     func reload(config: Configuration) {
         enabled = config.isFeatureEnabled(self.id, default: enabledByDefault)
+        // 切换反转行为时旧记账失效，清空后重新按新行为计。
+        if behavior != config.dockToggleBehavior { minimizedByUs.removeAll() }
         behavior = config.dockToggleBehavior
         if let tap { CGEvent.tapEnable(tap: tap, enable: enabled) }
     }
