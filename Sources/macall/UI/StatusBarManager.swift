@@ -581,8 +581,8 @@ struct StatusBarContentView: View {
                 showState: showState
             )
             // 电池电极在布局右缘还有 1pt 视觉溢出；温度槽收窄为 2 位后，与电池的视觉间隙
-            // 只剩约 2pt 显得贴太近，这里额外补 3pt（间距等效 3 + 3 = 6pt）。
-            .padding(.trailing, 3)
+            // 只剩约 2pt 显得贴太近，这里补 5pt（间距等效 3 + 5 = 8pt），原 3pt 后再加 2pt。
+            .padding(.trailing, 5)
         case .batteryPercentage:
             // 数字框按实测宽度固定右对齐，百分号位置固定，数字位数变化不导致整体左右摆动。
             HStack(spacing: 0) {
