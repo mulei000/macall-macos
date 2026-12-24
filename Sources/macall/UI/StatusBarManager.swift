@@ -542,7 +542,7 @@ struct StatusBarContentView: View {
     @State private var showState: Bool = Defaults[.showBatteryStateInStatusIcon]
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 5) {
             ForEach(visibleModules, id: \.self) { module in
                 moduleContent(module)
             }
@@ -580,9 +580,9 @@ struct StatusBarContentView: View {
                 percentageDisplayLocation: percentageDisplayLocation,
                 showState: showState
             )
-            // 电池电极在布局右缘还有 1pt 视觉溢出；温度槽收窄为 2 位后，与电池的视觉间隙
-            // 只剩约 2pt 显得贴太近，这里补 5pt（间距等效 3 + 5 = 8pt），原 3pt 后再加 2pt。
-            .padding(.trailing, 5)
+            // 电池电极在布局右缘还有 1pt 视觉溢出，与相邻模块保持 8pt 视觉间距；
+            // 基础间距已统一为 5pt，这里只需补 3pt（5 + 3 = 8pt）。
+            .padding(.trailing, 3)
         case .batteryPercentage:
             // 数字框按实测宽度固定右对齐，百分号位置固定，数字位数变化不导致整体左右摆动。
             HStack(spacing: 0) {
@@ -605,7 +605,6 @@ struct StatusBarContentView: View {
                     .frame(width: Self.unitWWidth, alignment: .leading)
             }
             .font(.custom("Times New Roman", size: 11))
-            .padding(.leading, 1)
 
         // MARK: 系统状态 6 项
         case .cpuTemp:
@@ -666,7 +665,6 @@ struct StatusBarContentView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(.custom("Times New Roman", size: 9))
-            .padding(.leading, 3)
             .frame(width: Self.networkModuleWidth, alignment: .leading)
         }
     }
