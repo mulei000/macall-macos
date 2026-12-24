@@ -1384,7 +1384,7 @@ private struct PerAppPopoverRow: View {
                     Button {
                         muted.toggle()
                         model.config.perAppMuted[key] = muted
-                        model.save()
+                        model.savePerAppAudio()
                     } label: {
                         Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.1.fill")
                             .foregroundStyle(muted ? IadenteTheme.coral : .secondary)
@@ -1414,7 +1414,7 @@ private struct PerAppPopoverRow: View {
                         model.config.perAppMuted.removeValue(forKey: key)
                         model.config.perAppDeviceUIDs.removeValue(forKey: key)
                     }
-                    model.save()
+                    model.savePerAppAudio()
                 }))
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -1425,10 +1425,16 @@ private struct PerAppPopoverRow: View {
             if controlled {
                 // 第二行：音量滑杆 + 百分比
                 HStack(spacing: 6) {
-                    Slider(value: $vol, in: 0...2)
+                    Slider(value: $vol, in: 0...2, onEditingChanged: { editing in
+                        // 拖动过程中只实时改 tap 音量；松手时才写盘。
+                        if !editing {
+                            model.config.perAppVolume[key] = vol
+                            model.savePerAppAudio()
+                        }
+                    })
                         .onChange(of: vol) { _, newValue in
                             model.config.perAppVolume[key] = newValue
-                            model.save()
+                            model.applyPerAppAudioLive()
                         }
                         .tint(IadenteTheme.jade)
                     Text("\(Int(vol * 100))%")
@@ -1447,12 +1453,12 @@ private struct PerAppPopoverRow: View {
         Menu {
             Button(IadenteL10n.t("跟随系统", "System default")) {
                 model.config.perAppDeviceUIDs[key] = []
-                model.save()
+                model.savePerAppAudio()
             }
             ForEach(devices) { dev in
                 Button(dev.displayName) {
                     model.config.perAppDeviceUIDs[key] = [dev.uid]
-                    model.save()
+                    model.savePerAppAudio()
                 }
             }
         } label: {

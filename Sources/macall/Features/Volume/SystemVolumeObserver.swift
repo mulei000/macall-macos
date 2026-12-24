@@ -41,6 +41,8 @@ final class SystemVolumeObserver: ObservableObject {
 
     private var observedDevice: AudioDeviceID = 0
     private var deviceListenerInstalled = false
+    /// 记录当前音量/静音监听 block，切换默认设备时能精确摘除，避免旧设备上监听越积越多。
+    private var deviceHandler: AudioObjectPropertyListenerBlock?
 
     // 监听地址必须是 var：AudioObjectAddPropertyListenerBlock 的 address 参数是 inout。
     private var defaultDeviceAddr = AudioObjectPropertyAddress(
@@ -104,15 +106,17 @@ final class SystemVolumeObserver: ObservableObject {
         let handler: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             self?.refreshFromSystem()
         }
+        deviceHandler = handler
         AudioObjectAddPropertyListenerBlock(dev, &volumeAddr, listenerQueue, handler)
         AudioObjectAddPropertyListenerBlock(dev, &muteAddr, listenerQueue, handler)
         deviceListenerInstalled = true
     }
 
     private func detachFromCurrentDevice() {
-        guard deviceListenerInstalled, observedDevice != 0 else { return }
-        // Block 版的 Remove 需要传入同一个 block 才能精确摘除；这里设备已切走，
-        // 旧设备上的监听随对象消失即可，不做强制摘除以免误删他处监听。
+        guard deviceListenerInstalled, observedDevice != 0, let handler = deviceHandler else { return }
+        AudioObjectRemovePropertyListenerBlock(observedDevice, &volumeAddr, listenerQueue, handler)
+        AudioObjectRemovePropertyListenerBlock(observedDevice, &muteAddr, listenerQueue, handler)
+        deviceHandler = nil
         deviceListenerInstalled = false
         observedDevice = 0
     }

@@ -158,31 +158,43 @@ final class ProcessTapController {
         _primaryCurrentVolume = _volume
         currentDeviceUIDs = targetDeviceUIDs
         activated = true
-        logger.info("tap 已激活: \(self.app.name)，目标设备 \(self.targetDeviceUIDs.count) 个")
+        Log.info("[perapp] tap 已激活: \(self.app.name)，目标设备 \(self.targetDeviceUIDs.count) 个")
     }
 
-    /// 同步重建（用于设备路由变更）：销毁旧 tap/聚合，按新设备重新激活。
+    /// 同步重建（用于设备路由变更）：先完整拆掉旧 tap/聚合，再按新设备重新激活。
+    /// 注意 `teardown()` 会把 `activated` 置回 false，否则这里的 `activate()` 会因
+    /// `guard !activated` 直接返回，造成「旧 tap 已拆、新 tap 没建」的静默失效。
     func updateDevices(to newUIDs: [String]) throws {
+        guard !newUIDs.isEmpty else { return }
+        guard newUIDs != targetDeviceUIDs else { return }
         guard activated else { targetDeviceUIDs = newUIDs; return }
-        guard newUIDs != targetDeviceUIDs, !newUIDs.isEmpty else { return }
         let savedVolume = _volume
         let savedMuted = _isMuted
         teardown()
         targetDeviceUIDs = newUIDs
+        defer {
+            _volume = savedVolume
+            _isMuted = savedMuted
+        }
         try activate()
-        _volume = savedVolume
-        _isMuted = savedMuted
+    }
+
+    /// 该 tap 绑定的进程对象集合是否仍与给定 App 一致。
+    /// App 重启、或 Chrome/Safari 等新增/退出 helper 进程后会变化，需重建 tap。
+    func matchesProcesses(_ other: AudioApp) -> Bool {
+        Set(app.processObjectIDs) == Set(other.processObjectIDs)
     }
 
     func invalidate() {
         guard activated else { return }
         activated = false
         teardown()
-        logger.info("tap 已失效: \(self.app.name)")
+        Log.info("[perapp] tap 已失效: \(self.app.name)")
     }
 
-    /// 同步拆除所有 CoreAudio 资源（主线程调用即可）。
+    /// 同步拆除所有 CoreAudio 资源（主线程调用即可），并复位生命周期状态，允许重新激活。
     private func teardown() {
+        activated = false
         if let proc = deviceProcID {
             AudioDeviceStop(aggregateDeviceID, proc)
             AudioDeviceDestroyIOProcID(aggregateDeviceID, proc)
@@ -195,6 +207,7 @@ final class ProcessTapController {
             processTapID = .unknown
         }
         tapUUID = nil
+        currentDeviceUIDs = []
     }
 
     deinit { teardown() }
@@ -236,7 +249,11 @@ final class ProcessTapController {
 
             let ins = idata.assumingMemoryBound(to: Float.self)
             let outs = odata.assumingMemoryBound(to: Float.self)
-            let n = Int(inputBuffers[ii].mDataByteSize) / MemoryLayout<Float>.size
+            // 以较短的 buffer 为准，避免输入帧数大于输出容量时写越界；
+            // 输出更长时把剩余部分清零，防止残留脏数据被播出。
+            let inBytes = Int(inputBuffers[ii].mDataByteSize)
+            let outBytes = Int(ob.mDataByteSize)
+            let n = min(inBytes, outBytes) / MemoryLayout<Float>.size
 
             for i in 0..<n {
                 current += (target - current) * rampCoefficient
@@ -244,6 +261,10 @@ final class ProcessTapController {
                 var s = x * current
                 s = ProcessTapController.softLimit(s)
                 outs[i] = s
+            }
+            let written = n * MemoryLayout<Float>.size
+            if written < outBytes {
+                memset(odata.advanced(by: written), 0, outBytes - written)
             }
         }
         _primaryCurrentVolume = current

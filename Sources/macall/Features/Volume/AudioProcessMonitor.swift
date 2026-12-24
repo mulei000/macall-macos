@@ -21,7 +21,20 @@ final class AudioProcessMonitor {
 
     /// 用户已在配置中手动开启（受控）的 App 的 bundleID 集合。这些 App 即便未被媒体分类命中，
     /// 也始终出现在自动列表里，避免「分类漏判」把用户明确要控制的 App 藏起来。
-    var alwaysIncludeBundleIDs: Set<String> = []
+    /// 后台 refresh() 与主线程 applyControlledMap 会并发读写，统一走 processStateLock。
+    private var _alwaysIncludeBundleIDs: Set<String> = []
+    var alwaysIncludeBundleIDs: Set<String> {
+        get {
+            processStateLock.lock()
+            defer { processStateLock.unlock() }
+            return _alwaysIncludeBundleIDs
+        }
+        set {
+            processStateLock.lock()
+            defer { processStateLock.unlock() }
+            _alwaysIncludeBundleIDs = newValue
+        }
+    }
 
     private var listenerBlock: AudioObjectPropertyListenerBlock?
     private var refreshGeneration = 0
@@ -208,9 +221,6 @@ final class AudioProcessMonitor {
 
             let sorted = appsByPID.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 
-            // 更新逐进程 isRunning 监听（新增/移除），保证 app 启停出声能即时刷新。
-            updateProcessListeners(for: processIDs)
-
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 var currentGeneration = 0
@@ -218,6 +228,11 @@ final class AudioProcessMonitor {
                 currentGeneration = self.refreshGeneration
                 self.processStateLock.unlock()
                 guard generation == currentGeneration else { return }
+
+                // 更新逐进程 isRunning 监听（新增/移除），保证 app 启停出声能即时刷新。
+                // 放在代际校验之后、主线程串行执行，避免旧一轮 refresh 覆盖较新的监听集合。
+                self.updateProcessListeners(for: processIDs)
+
                 // 变化检测：仅当 App 集合（pid + objectIDs）真正变化时才通知上层，
                 // 避免 10s 周期轮询产生的无谓 UI / tap 重建抖动（移植自 FineTune）。
                 // 必须在覆盖 self.activeApps 之前抓旧值，否则 oldSet/newSet 永远相等。

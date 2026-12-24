@@ -24,10 +24,10 @@ final class VolumeFeature: Feature {
         // 复现持久化的多设备输出设置。CoreAudio 聚合设备创建偶发 ObjC 异常，
         // 单独隔离：即便失败也不影响后续逐 App 音频引擎启动与音量控制。
         MACatchException {
-            self.applyOutputDevices(context.config)
+            self.syncOutputDevicePreference(context.config)
         }
         PerAppAudioEngine.shared.start()
-        PerAppAudioEngine.shared.applyControlledMap(controlledMap(from: context.config))
+        PerAppAudioEngine.shared.applyControlledMap(Self.controlledMap(from: context.config))
         lastOutputWasHeadphones = VolumeCore.outputDeviceLooksLikeHeadphones(VolumeCore.defaultOutputDevice())
         if context.config.autoDuckOnHeadphoneUnplug {
             installDuckListener()
@@ -48,8 +48,8 @@ final class VolumeFeature: Feature {
 
     func reload(config: Configuration) {
         bindHotkey(using: config)
-        applyOutputDevices(config)
-        PerAppAudioEngine.shared.applyControlledMap(controlledMap(from: config))
+        syncOutputDevicePreference(config)
+        PerAppAudioEngine.shared.applyControlledMap(Self.controlledMap(from: config))
         lastOutputWasHeadphones = VolumeCore.outputDeviceLooksLikeHeadphones(VolumeCore.defaultOutputDevice())
         if config.autoDuckOnHeadphoneUnplug {
             installDuckListener()
@@ -63,7 +63,7 @@ final class VolumeFeature: Feature {
     }
 
     /// 由 Configuration 计算「受控 App → 音量/静音/路由」映射，下发给逐 App 音频引擎。
-    private func controlledMap(from config: Configuration) -> [String: PerAppState] {
+    static func controlledMap(from config: Configuration) -> [String: PerAppState] {
         var map: [String: PerAppState] = [:]
         for (key, vol) in config.perAppVolume {
             map[key] = PerAppState(
@@ -75,15 +75,31 @@ final class VolumeFeature: Feature {
         return map
     }
 
+    /// 上次成功应用（或显式跟随系统）的输出设备 UID 列表。
+    /// 用于区分「用户改了输出设备偏好」和「只是改了其它设置触发的 reload」：
+    /// 后者不应再次强制 setDefaultOutputDevice，否则会把用户用快捷键/控制中心切走的设备拽回来。
+    private var lastAppliedOutputUIDs: [String]?
+
+    /// 仅在输出设备偏好变化（或首次启动）时应用 `outputDeviceUIDs`。
+    private func syncOutputDevicePreference(_ config: Configuration) {
+        let uids = config.outputDeviceUIDs
+        guard uids != lastAppliedOutputUIDs else { return }
+        applyOutputDevices(config)
+    }
+
     /// 根据用户选择的输出设备（Configuration.outputDeviceUIDs）应用系统输出：
     /// 单个 UID → 设为默认输出设备；空数组（或旧版残留的多 UID）→ 不干预，跟随系统默认。
     /// 多设备输出（聚合组合设备）功能已废弃，不再创建/切换组合设备。
     private func applyOutputDevices(_ config: Configuration) {
         let uids = config.outputDeviceUIDs
-        guard uids.count == 1 else { return } // 空或 >1 一律视为「跟随系统」
-        if let dev = VolumeCore.deviceWithUID(uids[0]) {
-            VolumeCore.setDefaultOutputDevice(dev)
+        guard uids.count == 1 else {
+            // 空或旧版多 UID 均视为「跟随系统」
+            lastAppliedOutputUIDs = uids
+            return
         }
+        guard let dev = VolumeCore.deviceWithUID(uids[0]) else { return }
+        VolumeCore.setDefaultOutputDevice(dev)
+        lastAppliedOutputUIDs = uids
     }
 
     // MARK: - 耳机拔出自动降音量

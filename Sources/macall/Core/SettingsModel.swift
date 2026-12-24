@@ -53,6 +53,20 @@ final class SettingsModel: ObservableObject {
         save()
     }
 
+    /// 逐 App 音频实时预览（拖动音量滑杆过程中调用）：只把最新映射同步给音频引擎，
+    /// 不写盘、不 reloadAll()，避免每帧重绑热键或重新应用输出设备。
+    func applyPerAppAudioLive() {
+        registry.config = config
+        PerAppAudioEngine.shared.applyControlledMap(VolumeFeature.controlledMap(from: config))
+    }
+
+    /// 逐 App 音频持久化（滑杆松手、静音/路由/接管开关变更时调用）：
+    /// 写入配置文件并同步引擎，不触发全量 reloadAll()。
+    func savePerAppAudio() {
+        config.save()
+        applyPerAppAudioLive()
+    }
+
     /// 在用户打开设置 / 授权后重建全局事件监听（输入监控权限此时通常已就绪）。
     func ensureTaps() {
         registry.ensureAllTaps()
