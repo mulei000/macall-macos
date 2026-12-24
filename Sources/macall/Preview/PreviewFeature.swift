@@ -158,6 +158,13 @@ final class PreviewFeature: Feature {
         // is intentionally left untouched — there's no way to pick one there.)
         let thumbs = Self.windowThumbs(for: app)
         if thumbs.count > 1 {
+            // 所有窗口都取不到画面（例如微信的窗口全部禁止外部截取）时，
+            // 不再展示一排无画面卡片，和访达/系统 UI 一样只显示应用图标。
+            if thumbs.allSatisfy({ $0.image == nil }) {
+                showIconFallback(for: app, iconRect: iconRect, dockRect: dockRect,
+                                 reason: "\(thumbs.count) 个窗口均无法抓帧")
+                return
+            }
             showMultiPreview(for: app, thumbs: thumbs, iconRect: iconRect, dockRect: dockRect,
                              isHorizontal: dockRect.width > dockRect.height)
             return
@@ -178,7 +185,11 @@ final class PreviewFeature: Feature {
                 Permissions.requestScreenRecording()
                 screenRecRequested = true
             }
-            hide()
+            // 取不到窗口画面（例如微信主窗口声明 NSWindowSharingNone、
+            // 抓帧返回空/被结构校验拒绝）：不再直接隐藏，而是和访达/系统 UI
+            // 一样只显示应用图标 + 名称。
+            showIconFallback(for: app, iconRect: iconRect, dockRect: dockRect,
+                             reason: "无可用窗口画面")
             return
         }
         let appName = app.localizedName ?? "App"
@@ -218,6 +229,14 @@ final class PreviewFeature: Feature {
         p.setContentSize(NSSize(width: panelW, height: panelH))
         positionPanel(iconRect: iconRect, dockRect: dockRect)
         p.orderFrontRegardless()
+    }
+
+    /// 取不到任何窗口画面时的统一兜底：和访达/系统 UI 一样只显示应用图标。
+    /// 适用于所有“无法预览”的 App（窗口禁止外部截取、抓帧失败、校验拒绝等）。
+    private func showIconFallback(for app: NSRunningApplication,
+                                  iconRect: CGRect, dockRect: CGRect, reason: String) {
+        Log.info("[preview] 无法预览，改为显示应用图标 app=\(app.localizedName ?? "?")（\(reason)）")
+        showIconPreview(for: app, iconRect: iconRect, dockRect: dockRect)
     }
 
     /// Icon-only apps (Finder, Launchpad, …): show the app icon instead of a
