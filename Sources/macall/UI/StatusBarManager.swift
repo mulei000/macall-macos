@@ -511,6 +511,9 @@ struct StatusBarContentView: View {
         ("W" as NSString).size(withAttributes: [.font: statusFont]).width) + 1
     private static let unitPctWidth = ceil(
         ("%" as NSString).size(withAttributes: [.font: statusFont]).width) + 1
+    // 温度固定槽按「合适显示的最大宽度」定：99°C（2 位数字）；100°C+ 时槽内缩字，宽度不变。
+    private static let twoDigitNumberWidth = ceil(
+        ("99" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     // 系统状态 6 项在状态栏中显示所需的固定宽度（11pt Times New Roman）。
     private static let threeDigitNumberWidth = ceil(
         ("100" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
@@ -600,9 +603,13 @@ struct StatusBarContentView: View {
 
         // MARK: 系统状态 6 项
         case .cpuTemp:
+            // 固定 2 位槽（99°C 宽，24pt）：数值位数变化不改变模块宽度；
+            // 三位数（100°C+）或 "—" 超出槽宽时单行缩字，保持总宽不变。
             HStack(spacing: 0) {
                 Text(cpuTempText)
-                    .frame(width: Self.threeDigitNumberWidth, alignment: .trailing)
+                    .frame(width: Self.twoDigitNumberWidth, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 Text("°C")
                     .frame(width: Self.unitCWidth, alignment: .leading)
             }
