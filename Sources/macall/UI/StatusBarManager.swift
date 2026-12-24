@@ -519,9 +519,8 @@ struct StatusBarContentView: View {
         ("100" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     private static let fourDigitNumberWidth = ceil(
         ("9999" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
-    // 内存按 99.9G 两位整数定宽（数值统一补零到固定位数，如 09.5G）。
     private static let decimalNumberWidth = ceil(
-        ("99.9" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+        ("999.9" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     private static let unitGWidth = ceil(
         ("G" as NSString).size(withAttributes: [.font: statusFont]).width) + 1
     private static let unitCWidth = ceil(
@@ -585,9 +584,9 @@ struct StatusBarContentView: View {
             // 只剩约 2pt 显得贴太近，这里补 5pt（间距等效 3 + 5 = 8pt），原 3pt 后再加 2pt。
             .padding(.trailing, 5)
         case .batteryPercentage:
-            // 数字固定 3 位（080 / 100），框按实测宽度固定右对齐，百分号位置固定；位数不齐时补前导零。
+            // 数字框按实测宽度固定右对齐，百分号位置固定，数字位数变化不导致整体左右摆动。
             HStack(spacing: 0) {
-                Text(String(format: "%03d", viewModel.displayPercentage))
+                Text("\(viewModel.displayPercentage)")
                     .frame(width: Self.percentNumberWidth, alignment: .trailing)
                 Text("%")
                     .frame(width: Self.unitPctWidth, alignment: .leading)
@@ -595,8 +594,8 @@ struct StatusBarContentView: View {
             .font(.custom("Times New Roman", size: 11))
             .foregroundStyle(percentageColor)
         case .systemPower:
-            // 数值固定 00.00 五位（08.66 / 12.34），右对齐，位数变化不补空格而是补前导零；
-            // 三位整数（140.00）超出槽宽时单行缩字。
+            // 功率位数变化最频繁，统一补前导零成 00.00 五位（06.79 / 12.34），避免位数不同时
+            // 左侧出现空格、读数不齐；数值框固定右对齐，"W" 位置固定。三位整数（140.00）超槽时缩字。
             HStack(spacing: 0) {
                 Text(String(format: "%05.2f", abs(viewModel.systemPower)))
                     .frame(width: Self.powerNumberWidth, alignment: .trailing)
@@ -610,8 +609,8 @@ struct StatusBarContentView: View {
 
         // MARK: 系统状态 6 项
         case .cpuTemp:
-            // 固定 2 位槽（99°C 宽，24pt）：数值统一补零到 2 位（09°C / 22°C），宽度不变；
-            // 三位数（100°C+）或 "—" 超出槽宽时单行缩字。
+            // 固定 2 位槽（99°C 宽，24pt）：数值位数变化不改变模块宽度；
+            // 三位数（100°C+）或 "—" 超出槽宽时单行缩字，保持总宽不变。
             HStack(spacing: 0) {
                 Text(cpuTempText)
                     .frame(width: Self.twoDigitNumberWidth, alignment: .trailing)
@@ -622,44 +621,32 @@ struct StatusBarContentView: View {
             }
             .font(.custom("Times New Roman", size: 11))
         case .cpu:
-            // CPU 占用固定 3 位（023% / 100%）。
             HStack(spacing: 0) {
                 Text(cpuUsageText)
                     .frame(width: Self.threeDigitNumberWidth, alignment: .trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
                 Text("%")
                     .frame(width: Self.unitPctWidth, alignment: .leading)
             }
             .font(.custom("Times New Roman", size: 11))
         case .memory:
-            // 内存固定 00.0 四位（09.5G / 32.0G）；三位整数（128.0）超槽宽时缩字。
             HStack(spacing: 0) {
                 Text(memoryText)
                     .frame(width: Self.decimalNumberWidth, alignment: .trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
                 Text("G")
                     .frame(width: Self.unitGWidth, alignment: .leading)
             }
             .font(.custom("Times New Roman", size: 11))
         case .disk:
-            // 磁盘固定 4 位（0512G）；超过 9999 时缩字。
             HStack(spacing: 0) {
                 Text(diskText)
                     .frame(width: Self.fourDigitNumberWidth, alignment: .trailing)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
                 Text("G")
                     .frame(width: Self.unitGWidth, alignment: .leading)
             }
             .font(.custom("Times New Roman", size: 11))
         case .fan:
-            // 风扇固定 4 位（0650 / 1200），不足补前导零。
             Text(fanText)
                 .frame(width: Self.fourDigitNumberWidth, alignment: .trailing)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
                 .font(.custom("Times New Roman", size: 11))
         case .network:
             // 上下行垂直排列，9pt 适配状态栏高度；整体模块宽度固定，
@@ -685,30 +672,29 @@ struct StatusBarContentView: View {
     }
 
     private var cpuTempText: String {
-        viewModel.cpuTemperatureC >= 0 ? String(format: "%02d", Int(viewModel.cpuTemperatureC)) : "—"
+        viewModel.cpuTemperatureC >= 0 ? "\(Int(viewModel.cpuTemperatureC))" : "—"
     }
 
     private var cpuUsageText: String {
-        viewModel.cpuUsagePercent >= 0 ? String(format: "%03d", Int(viewModel.cpuUsagePercent)) : "—"
+        viewModel.cpuUsagePercent >= 0 ? "\(Int(viewModel.cpuUsagePercent))" : "—"
     }
 
     private var memoryText: String {
-        viewModel.memoryUsedGB >= 0 ? String(format: "%04.1f", viewModel.memoryUsedGB) : "—"
+        viewModel.memoryUsedGB >= 0 ? String(format: "%.1f", viewModel.memoryUsedGB) : "—"
     }
 
     private var diskText: String {
-        viewModel.diskFreeGB >= 0 ? String(format: "%04d", Int(viewModel.diskFreeGB)) : "—"
+        viewModel.diskFreeGB >= 0 ? "\(Int(viewModel.diskFreeGB))" : "—"
     }
 
     private var fanText: String {
-        viewModel.fanRPM >= 0 ? String(format: "%04d", Int(viewModel.fanRPM)) : "—"
+        viewModel.fanRPM >= 0 ? "\(Int(viewModel.fanRPM))" : "—"
     }
 
-    /// 网速数字也固定位数：<1M 时显示 4 位整数（0009K），≥1M 时显示 00.0 两位整数一位小数（01.0M）。
     private func networkNumber(_ mbps: Double) -> String {
         if mbps < 0 { return "—" }
-        if mbps < 1 { return String(format: "%04d", Int(mbps * 1000)) }
-        return String(format: "%04.1f", mbps)
+        if mbps < 1 { return "\(Int(mbps * 1000))" }
+        return String(format: "%.1f", mbps)
     }
 
     private func networkUnit(_ mbps: Double) -> String {
