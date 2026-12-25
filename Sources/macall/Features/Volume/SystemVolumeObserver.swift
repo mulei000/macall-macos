@@ -35,6 +35,9 @@ final class SystemVolumeObserver: ObservableObject {
     /// 当前默认输出设备是否暴露主音量通道（部分聚合 / HDMI 设备没有）。
     @Published private(set) var volumeControllable: Bool = true
     @Published private(set) var deviceName: String = "—"
+    /// 当前默认输出是否为耳机类（AirPods / 蓝牙耳机 / 有线耳机等）。
+    /// 状态栏据此在耳机图标与喇叭图标之间切换。
+    @Published private(set) var isHeadphoneOutput: Bool = false
 
     /// 从系统回填时抑制 `didSet` 的写回，避免「读→写→再触发监听」的回环。
     private var suppressWriteBack = false
@@ -49,10 +52,8 @@ final class SystemVolumeObserver: ObservableObject {
         mSelector: kAudioHardwarePropertyDefaultOutputDevice,
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain)
-    private var volumeAddr = AudioObjectPropertyAddress(
-        mSelector: kAudioDevicePropertyVolumeScalar,
-        mScope: kAudioDevicePropertyScopeOutput,
-        mElement: 0)
+    /// 音量监听地址（随设备实际可用路径而定：element 0 / 'vmvc' / 声道 1、2）。
+    private var volumeListenAddrs: [AudioObjectPropertyAddress] = []
     private var muteAddr = AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyMute,
         mScope: kAudioDevicePropertyScopeOutput,
@@ -68,11 +69,15 @@ final class SystemVolumeObserver: ObservableObject {
 
     // MARK: - 从系统回填
 
+    /// 记录上次日志输出的「可控性 + 设备」，只在变化时打日志（避免拖动音量刷屏）。
+    private var lastLoggedControlState: String?
+
     /// 读取系统当前值写回 `@Published`，但不触发反向写系统。
     func refreshFromSystem() {
         let v = VolumeCore.getVolume()
         let m = VolumeCore.getMute() ?? false
         let name = Self.currentDeviceName()
+        let headphone = VolumeCore.outputDeviceLooksLikeHeadphones(VolumeCore.defaultOutputDevice())
 
         let apply = {
             self.suppressWriteBack = true
@@ -80,6 +85,12 @@ final class SystemVolumeObserver: ObservableObject {
             self.volume = Double(v ?? 0)
             self.muted = m
             self.deviceName = name
+            self.isHeadphoneOutput = headphone
+            let state = "\(self.volumeControllable ? "可控" : "不可控")（\(name)）"
+            if self.lastLoggedControlState != state {
+                self.lastLoggedControlState = state
+                Log.info("[volume-observer] 音量路径状态：\(state)，当前音量 \(v.map { "\(Int(round($0 * 100)))%" } ?? "—")")
+            }
             self.suppressWriteBack = false
         }
         if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
@@ -107,14 +118,22 @@ final class SystemVolumeObserver: ObservableObject {
             self?.refreshFromSystem()
         }
         deviceHandler = handler
-        AudioObjectAddPropertyListenerBlock(dev, &volumeAddr, listenerQueue, handler)
+        // 监听当前设备实际暴露的音量属性（AirPods 等蓝牙耳机没有 element 0 主音量，
+        // 改听 'vmvc'；只暴露声道音量的设备听 element 1/2），否则外部改音量不会刷新。
+        volumeListenAddrs = VolumeCore.volumePropertyAddresses(for: dev)
+        for i in volumeListenAddrs.indices {
+            AudioObjectAddPropertyListenerBlock(dev, &volumeListenAddrs[i], listenerQueue, handler)
+        }
         AudioObjectAddPropertyListenerBlock(dev, &muteAddr, listenerQueue, handler)
         deviceListenerInstalled = true
     }
 
     private func detachFromCurrentDevice() {
         guard deviceListenerInstalled, observedDevice != 0, let handler = deviceHandler else { return }
-        AudioObjectRemovePropertyListenerBlock(observedDevice, &volumeAddr, listenerQueue, handler)
+        for i in volumeListenAddrs.indices {
+            AudioObjectRemovePropertyListenerBlock(observedDevice, &volumeListenAddrs[i], listenerQueue, handler)
+        }
+        volumeListenAddrs = []
         AudioObjectRemovePropertyListenerBlock(observedDevice, &muteAddr, listenerQueue, handler)
         deviceHandler = nil
         deviceListenerInstalled = false

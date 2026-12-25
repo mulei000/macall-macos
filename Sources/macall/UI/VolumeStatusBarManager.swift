@@ -162,6 +162,7 @@ final class VolumeStatusBarManager: NSObject {
         "speaker.wave.1.fill",
         "speaker.wave.2.fill",
         "speaker.wave.3.fill",
+        "headphones",
     ]
 
     private static let iconPointSize: CGFloat = 14
@@ -203,23 +204,84 @@ final class VolumeStatusBarManager: NSObject {
         return image
     }
 
-    /// 用当前系统音量 / 静音状态挑选合适的喇叭图标。模板图随菜单栏外观自动反色。
+    /// 耳机类输出设备（AirPods / 蓝牙耳机 / 有线耳机）的状态栏图标：
+    /// 耳机主体与喇叭图标同一画布 / 字号；静音或音量为 0 时叠加斜线与切缝，
+    /// 斜线方向与系统静音图标（speaker.slash.fill）一致。
+    private static func headphoneIcon(slashed: Bool) -> NSImage? {
+        let cfg = NSImage.SymbolConfiguration(pointSize: iconPointSize, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "headphones", accessibilityDescription: nil)?
+            .withSymbolConfiguration(cfg) else { return nil }
+
+        let canvas = iconCanvasSize
+        let image = NSImage(size: canvas)
+        image.lockFocus()
+        let s = symbol.size
+        let rect = NSRect(
+            x: ((canvas.width - s.width) / 2).rounded(),
+            y: ((canvas.height - s.height) / 2).rounded(),
+            width: s.width,
+            height: s.height
+        )
+        symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        if slashed {
+            let ctx = NSGraphicsContext.current!.cgContext
+            let start = CGPoint(x: 3.0, y: canvas.height - 2.5)
+            let end = CGPoint(x: canvas.width - 3.0, y: 2.5)
+            // 先在图标上切出缝隙，避免斜线与耳机线条糊在一起。
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            ctx.setLineWidth(3.0)
+            ctx.setLineCap(.round)
+            ctx.move(to: start)
+            ctx.addLine(to: end)
+            ctx.strokePath()
+            ctx.restoreGState()
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.move(to: start)
+            ctx.addLine(to: end)
+            ctx.strokePath()
+        }
+        image.unlockFocus()
+        image.isTemplate = true
+        return image
+    }
+
+    /// 记录上一次的图标样式，仅在「喇叭 ↔ 耳机」切换时打日志，避免音量拖动刷屏。
+    private var lastIconWasHeadphones: Bool?
+
+    /// 用当前系统音量 / 静音状态挑选合适的图标。模板图随菜单栏外观自动反色。
     private func updateIcon() {
         guard let button = statusItem?.button else { return }
         let sys = SystemVolumeObserver.shared
-        let name: String
-        if sys.muted {
-            name = "speaker.slash.fill"
-        } else if sys.volume <= 0 {
-            name = "speaker.fill"
-        } else if sys.volume < 0.34 {
-            name = "speaker.wave.1.fill"
-        } else if sys.volume < 0.67 {
-            name = "speaker.wave.2.fill"
-        } else {
-            name = "speaker.wave.3.fill"
+        if lastIconWasHeadphones != sys.isHeadphoneOutput {
+            lastIconWasHeadphones = sys.isHeadphoneOutput
+            Log.info("[volume-statusbar] 状态栏图标样式：\(sys.isHeadphoneOutput ? "耳机" : "喇叭")（输出设备：\(sys.deviceName)）")
         }
-        let img = Self.fixedWidthIcon(name)
+        var img: NSImage?
+        if sys.isHeadphoneOutput {
+            // 耳机类输出显示耳机图标（静音 / 可读音量确为 0 时叠加斜线），不再显示喇叭。
+            // 不可控设备读不到音量时 volume 会兜底为 0，不能据此画斜线（否则未静音也显示斜线）。
+            let slashed = sys.muted || (sys.volumeControllable && sys.volume <= 0.001)
+            img = Self.headphoneIcon(slashed: slashed)
+        }
+        if img == nil {
+            let name: String
+            if sys.muted {
+                name = "speaker.slash.fill"
+            } else if !sys.volumeControllable || sys.volume <= 0 {
+                // 不可控设备：不带声波也不带斜线；可控但音量为 0：只显示基础喇叭。
+                name = "speaker.fill"
+            } else if sys.volume < 0.34 {
+                name = "speaker.wave.1.fill"
+            } else if sys.volume < 0.67 {
+                name = "speaker.wave.2.fill"
+            } else {
+                name = "speaker.wave.3.fill"
+            }
+            img = Self.fixedWidthIcon(name)
+        }
         img?.accessibilityDescription = IadenteL10n.t("音量", "Volume")
         button.image = img
         button.imagePosition = .imageOnly
@@ -236,6 +298,16 @@ final class VolumeStatusBarManager: NSObject {
             .sink { [weak self] _ in self?.updateIcon() }
             .store(in: &cancellables)
         SystemVolumeObserver.shared.$volume
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateIcon() }
+            .store(in: &cancellables)
+        // 默认输出设备切换（扬声器 ↔ 耳机）→ 换耳机 / 喇叭图标。
+        SystemVolumeObserver.shared.$isHeadphoneOutput
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updateIcon() }
+            .store(in: &cancellables)
+        // 设备是否可调音量变化（如切到不支持主音量的设备）→ 重新判定斜线 / 声波。
+        SystemVolumeObserver.shared.$volumeControllable
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.updateIcon() }
             .store(in: &cancellables)

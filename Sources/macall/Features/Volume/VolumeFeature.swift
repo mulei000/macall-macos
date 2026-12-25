@@ -178,12 +178,69 @@ enum VolumeCore {
         return deviceID
     }
 
-    static func getVolume() -> Float? {
-        let device = defaultOutputDevice()
+    /// 虚拟主音量选择器（`kAudioHardwareServiceDeviceProperty_VirtualMainVolume` = 'vmvc'）。
+    /// 蓝牙耳机（AirPods 等）不暴露 element 0 的 kAudioDevicePropertyVolumeScalar，
+    /// 但提供这个系统级音量通道：实测可读可写、与 L/R 声道联动、可注册属性监听。
+    private static let virtualMainVolumeSelector = AudioObjectPropertySelector(0x766D7663)
+
+    /// 当前默认输出设备实际可用的音量读写路径（按优先级探测）。
+    private enum VolumePath {
+        case mainChannel   // element 0 主音量：内建扬声器 / 有线 / USB 等
+        case virtualMain   // 'vmvc' 虚拟主音量：AirPods 等蓝牙耳机（element 0 不存在）
+        case channels      // element 1/2 声道音量：只暴露声道音量的设备
+        case none
+    }
+
+    private static func volumePath(_ device: AudioDeviceID) -> VolumePath {
+        var main = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyVolumeScalar,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: 0)
+        if AudioObjectHasProperty(device, &main) { return .mainChannel }
+        var virt = AudioObjectPropertyAddress(
+            mSelector: virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectHasProperty(device, &virt) { return .virtualMain }
+        var ch = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyVolumeScalar,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: 1)
+        if AudioObjectHasProperty(device, &ch) { return .channels }
+        return .none
+    }
+
+    /// 需要监听音量变化的属性地址（按设备实际可用路径给出，供 SystemVolumeObserver 挂监听）。
+    static func volumePropertyAddresses(for device: AudioDeviceID) -> [AudioObjectPropertyAddress] {
+        guard device != 0 else { return [] }
+        switch volumePath(device) {
+        case .mainChannel:
+            return [AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: 0)]
+        case .virtualMain:
+            return [AudioObjectPropertyAddress(
+                mSelector: virtualMainVolumeSelector,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain)]
+        case .channels:
+            return [1, 2].map {
+                AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyVolumeScalar,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: $0)
+            }
+        case .none:
+            return []
+        }
+    }
+
+    private static func readScalar(_ device: AudioDeviceID, element: UInt32) -> Float? {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyVolumeScalar,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: 0) // 0 = 主音量
+            mElement: element)
         guard AudioObjectHasProperty(device, &addr) else { return nil }
         var value = Float32(0)
         var size = UInt32(MemoryLayout<Float32>.size)
@@ -191,16 +248,77 @@ enum VolumeCore {
         return status == noErr ? value : nil
     }
 
-    static func setVolume(_ v: Float) {
-        let device = defaultOutputDevice()
+    private static func writeScalar(_ device: AudioDeviceID, element: UInt32, value: Float32) {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyVolumeScalar,
             mScope: kAudioDevicePropertyScopeOutput,
-            mElement: 0)
+            mElement: element)
         guard AudioObjectHasProperty(device, &addr) else { return }
-        var value = Float32(min(max(v, 0), 1))
+        var v = value
+        let size = UInt32(MemoryLayout<Float32>.size)
+        _ = AudioObjectSetPropertyData(device, &addr, 0, nil, size, &v)
+    }
+
+    private static func readVirtualMain(_ device: AudioDeviceID) -> Float? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(device, &addr) else { return nil }
+        var value = Float32(0)
         var size = UInt32(MemoryLayout<Float32>.size)
-        _ = AudioObjectSetPropertyData(device, &addr, 0, nil, size, &value)
+        let status = AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value)
+        return status == noErr ? value : nil
+    }
+
+    private static func writeVirtualMain(_ device: AudioDeviceID, value: Float32) {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: virtualMainVolumeSelector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(device, &addr) else { return }
+        var v = value
+        let size = UInt32(MemoryLayout<Float32>.size)
+        _ = AudioObjectSetPropertyData(device, &addr, 0, nil, size, &v)
+    }
+
+    static func getVolume() -> Float? {
+        let device = defaultOutputDevice()
+        guard device != 0 else { return nil }
+        switch volumePath(device) {
+        case .mainChannel:
+            return readScalar(device, element: 0)
+        case .virtualMain:
+            return readVirtualMain(device)
+        case .channels:
+            let l = readScalar(device, element: 1)
+            let r = readScalar(device, element: 2)
+            switch (l, r) {
+            case let (l?, r?): return (l + r) / 2
+            case let (l?, nil): return l
+            case let (nil, r?): return r
+            default: return nil
+            }
+        case .none:
+            return nil
+        }
+    }
+
+    static func setVolume(_ v: Float) {
+        let device = defaultOutputDevice()
+        guard device != 0 else { return }
+        let clamped = Float32(min(max(v, 0), 1))
+        switch volumePath(device) {
+        case .mainChannel:
+            writeScalar(device, element: 0, value: clamped)
+        case .virtualMain:
+            writeVirtualMain(device, value: clamped)
+        case .channels:
+            writeScalar(device, element: 1, value: clamped)
+            writeScalar(device, element: 2, value: clamped)
+        case .none:
+            break
+        }
     }
 
     static func getMute() -> Bool? {
