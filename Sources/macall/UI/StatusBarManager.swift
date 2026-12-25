@@ -247,6 +247,7 @@ final class StatusBarManager: NSObject {
     }
 
     private func showPanel() {
+        syncStatusLengthToFittingSize()
         let p = ensurePanel()
         lastRegionHeight = currentRegionHeight()
         let height = desiredPanelHeight(regionHeight: lastRegionHeight)
@@ -351,6 +352,8 @@ final class StatusBarManager: NSObject {
     /// 当前 button 是否已挂载好内容视图。隐藏图标会释放 button，重新显示时 button 可能是
     /// 新实例，必须清掉此标记强制重挂——否则图标回来却空无一物（旧 bug 根因）。
     private var hostingMounted = false
+    /// 状态栏内容宿主视图（用于按拟合宽度同步 statusItem.length）。
+    private weak var statusHostingView: NSView?
 
     private func setupPersistentHostingView() {
         // 已有挂载循环在跑（等待 button 就绪）时不重复启动，避免多个重试链叠加。
@@ -381,6 +384,7 @@ final class StatusBarManager: NSObject {
         }
         .allowsHitTesting(false)
         let hostingView = NSHostingView(rootView: rootView)
+        statusHostingView = hostingView
 
         button.subviews.forEach { $0.removeFromSuperview() }
         button.title = ""
@@ -406,6 +410,23 @@ final class StatusBarManager: NSObject {
         // 再次进入本函数、把内容挂到可能已换新的 button 上；并标记已挂载。
         hostingMounted = true
         isSettingUpHosting = false
+
+        // 初始 `statusItem.length = 140` 只是给 hostingView 一个保底宽度。
+        // 若它长期停在 140，系统在后续状态栏重排时会把 hostingView 撑到 140pt，
+        // SwiftUI 的固定尺寸内容被居中 → 整体右移约 19pt 并溢出到相邻图标。
+        // 挂载完成后按 SwiftUI 实际拟合宽度同步一次，把保底长度换掉。
+        DispatchQueue.main.async { [weak self] in self?.syncStatusLengthToFittingSize() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.syncStatusLengthToFittingSize() }
+    }
+
+    /// 按宿主视图的 SwiftUI 拟合宽度同步 `statusItem.length`（自愈用）。
+    /// 用 `fittingSize` 而不是 `frame`：后者在偏移状态下本身就是被撑大的错误宽度。
+    private func syncStatusLengthToFittingSize() {
+        guard let hostingView = statusHostingView else { return }
+        hostingView.layoutSubtreeIfNeeded()
+        let fitted = hostingView.fittingSize.width
+        guard fitted >= 30 else { return }
+        applyStatusItemWidth(fitted)
     }
 
     /// 状态栏长度跟随内容自然宽度，尽量贴紧内容避免留白。
@@ -419,6 +440,7 @@ final class StatusBarManager: NSObject {
         let target = max(20, ceil(contentWidth))
         if abs(statusItem.length - target) > 0.5 {
             statusItem.length = target
+            Log.info("[statusbar] 长度同步：内容 \(String(format: "%.1f", contentWidth))pt → item \(Int(target))pt")
         }
     }
 
