@@ -285,9 +285,9 @@ final class VolumeStatusBarManager: NSObject {
         img?.accessibilityDescription = IadenteL10n.t("音量", "Volume")
         button.image = img
         button.imagePosition = .imageOnly
-        // 再钉死状态栏项宽度：与系统菜单栏图标常用宽度接近（约 28pt），
-        // 即便符号尺寸随系统字体变化，菜单栏也不会左右抖动、且与相邻图标间距合理。
-        statusItem?.length = Self.iconCanvasSize.width + 4
+        // 再钉死状态栏项宽度：直接取画布宽度（画布本身两侧各留 1pt 防裁切），
+        // 不再额外加 4pt，左右各收紧 2pt。
+        statusItem?.length = Self.iconCanvasSize.width
         button.toolTip = IadenteL10n.t("音量：\(sys.deviceName)", "Volume: \(sys.deviceName)")
     }
 
