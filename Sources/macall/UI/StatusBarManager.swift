@@ -522,13 +522,14 @@ struct StatusBarContentView: View {
     var onWidth: ((CGFloat) -> Void)? = nil
 
     // 按 11pt Times New Roman 实测字符宽度，把固定框缩到最小，避免数字位数变化导致整体左右摆动。
-    // 功率最多显示 99.99、电量百分比最多 100，按各自最大值测量即可保证不裁切。
+    // 槽宽只按常规读数定档，不再为满载/极端值预留位数；超出时槽内缩字，总宽不变。
     private static let statusFont = NSFont(name: "Times New Roman", size: 11)
         ?? NSFont.systemFont(ofSize: 11)
     private static let powerNumberWidth = ceil(
         ("99.99" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+    // 电池百分比常规 ≤99，槽定 99；100% 时槽内缩字。
     private static let percentNumberWidth = ceil(
-        ("100" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+        ("99" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     private static let unitWWidth = ceil(
         ("W" as NSString).size(withAttributes: [.font: statusFont]).width) + 1
     private static let unitPctWidth = ceil(
@@ -537,12 +538,14 @@ struct StatusBarContentView: View {
     private static let twoDigitNumberWidth = ceil(
         ("99" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     // 系统状态 6 项在状态栏中显示所需的固定宽度（11pt Times New Roman）。
+    // CPU 常规 ≤99，槽定 99；100% 时槽内缩字。
     private static let threeDigitNumberWidth = ceil(
-        ("100" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+        ("99" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     private static let fourDigitNumberWidth = ceil(
         ("9999" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+    // 内存用量常规 <100G，槽定 99.9（原 999.9）；100G+ 时槽内缩字。
     private static let decimalNumberWidth = ceil(
-        ("999.9" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
+        ("99.9" as NSString).size(withAttributes: [.font: statusFont]).width) + 0
     private static let unitGWidth = ceil(
         ("G" as NSString).size(withAttributes: [.font: statusFont]).width) + 1
     private static let unitCWidth = ceil(
@@ -610,6 +613,8 @@ struct StatusBarContentView: View {
             HStack(spacing: 0) {
                 Text("\(viewModel.displayPercentage)")
                     .frame(width: Self.percentNumberWidth, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text("%")
                     .frame(width: Self.unitPctWidth, alignment: .leading)
             }
@@ -645,6 +650,8 @@ struct StatusBarContentView: View {
             HStack(spacing: 0) {
                 Text(cpuUsageText)
                     .frame(width: Self.threeDigitNumberWidth, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text("%")
                     .frame(width: Self.unitPctWidth, alignment: .leading)
             }
@@ -653,6 +660,8 @@ struct StatusBarContentView: View {
             HStack(spacing: 0) {
                 Text(memoryText)
                     .frame(width: Self.decimalNumberWidth, alignment: .trailing)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Text("G")
                     .frame(width: Self.unitGWidth, alignment: .leading)
             }
